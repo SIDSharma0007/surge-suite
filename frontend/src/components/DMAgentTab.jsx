@@ -22,13 +22,18 @@ export default function DMAgentTab({ activeWorkspaceId, workspaces }) {
     scrollToBottom();
   }, [messages, loading]);
 
-  // Reset conversation and fetch config on workspace change
+  // Hydrate conversation from sessionStorage and fetch config on workspace change
   useEffect(() => {
-    setMessages([]);
     setError(null);
     setInputValue('');
     
     if (activeWorkspaceId) {
+      try {
+        const saved = sessionStorage.getItem(`dm_history_${activeWorkspaceId}`);
+        setMessages(saved ? JSON.parse(saved) : []);
+      } catch {
+        setMessages([]);
+      }
       const ws = workspaces.find(w => w.id === activeWorkspaceId);
       if (ws) {
         setConfig({
@@ -39,9 +44,24 @@ export default function DMAgentTab({ activeWorkspaceId, workspaces }) {
         });
       }
     } else {
+      setMessages([]);
       setConfig(null);
     }
   }, [activeWorkspaceId, workspaces]);
+
+  // Persist DM conversation across tab switches
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    try {
+      if (messages.length > 0) {
+        sessionStorage.setItem(`dm_history_${activeWorkspaceId}`, JSON.stringify(messages.slice(-50)));
+      } else {
+        sessionStorage.removeItem(`dm_history_${activeWorkspaceId}`);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages, activeWorkspaceId]);
 
   if (!activeWorkspaceId) {
     return (
@@ -82,8 +102,8 @@ export default function DMAgentTab({ activeWorkspaceId, workspaces }) {
     setLoading(true);
 
     try {
-      // Map history turns to backend expectation
-      const history = messages.map(m => ({
+      // Send only the latest 10 turns so long sessions never hit backend turn limits
+      const history = messages.slice(-10).map(m => ({
         role: m.role,
         content: m.content
       }));
@@ -109,8 +129,15 @@ export default function DMAgentTab({ activeWorkspaceId, workspaces }) {
       ]);
     } catch (err) {
       console.error(err);
+      // Roll back the failed optimistic user turn and restore input so history stays clean
+      setMessages(messages);
+      if (!forceExport && queryText) {
+        setInputValue(queryText);
+      }
       let errMsg = "Unable to reach the selected AI provider. Check your provider configuration.";
-      if (err.response?.data?.error) {
+      if (err.response?.data?.detail) {
+        errMsg = err.response.data.detail;
+      } else if (err.response?.data?.error) {
         errMsg = err.response.data.error;
       }
       setError(errMsg);
