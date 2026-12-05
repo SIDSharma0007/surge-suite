@@ -435,14 +435,10 @@ from rest_framework.views import APIView
 from django.db import transaction
 from .models import UserProviderCredential
 from .utils.encryption import encrypt_value, decrypt_value
+from .services.provider_catalog import get_credential_providers
+from .services.model_discovery import ModelDiscoveryService
 
-SUPPORTED_PROVIDERS = {
-    "openclaw": "OpenClaw",
-    "opencode": "OpenCode",
-    "groq": "Groq",
-    "nvidia_nim": "NVIDIA NIM",
-    "gemini": "Google AI Studio",
-}
+SUPPORTED_PROVIDERS = get_credential_providers()
 
 class ProviderSettingsView(APIView):
     permission_classes = [IsAuthenticatedOr401]
@@ -514,7 +510,10 @@ class ProviderSettingsDetailView(APIView):
             if not created:
                 cred.encrypted_api_key = encrypted
                 cred.save()
-                
+
+        # Invalidate cached model catalog so subsequent discovery uses the new credential
+        ModelDiscoveryService.invalidate_provider_cache(provider)
+
         # Return masked key
         masked = "••••••••" + api_key[-4:] if len(api_key) >= 4 else "••••"
         return Response({
@@ -544,6 +543,7 @@ class ProviderSettingsDetailView(APIView):
             )
         
         deleted_count, _ = UserProviderCredential.objects.filter(user=user, provider=provider).delete()
+        ModelDiscoveryService.invalidate_provider_cache(provider)
         
         return Response({
             "provider": provider,

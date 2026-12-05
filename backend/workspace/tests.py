@@ -401,15 +401,20 @@ class WorkspaceTestCase(TestCase):
         response = self.client.get(reverse('workspace-ai-providers'))
         self.assertEqual(response.status_code, 401)
 
-        # Authenticated request succeeds and returns providers registry structure
+        # Authenticated request succeeds and returns dynamic provider registry metadata (no hardcoded model lists)
         self.client.force_login(self.user_a)
         response = self.client.get(reverse('workspace-ai-providers'))
         self.assertEqual(response.status_code, 200)
         data = json.loads(response.content)
         self.assertIn("simulated", data)
         self.assertIn("gemini", data)
+        self.assertIn("openrouter", data)
+        self.assertIn("nvidia_nim", data)
+        self.assertIn("groq", data)
         self.assertEqual(data["gemini"]["display_name"], "Google AI Studio / Gemini")
-        self.assertIn("gemini-2.5-flash", data["gemini"]["models"])
+        self.assertTrue(data["gemini"]["supports_dynamic_discovery"])
+        self.assertEqual(data["gemini"]["models_endpoint"], "/api/v1/workspaces/ai-providers/gemini/models/")
+        self.assertNotIn("models", data["gemini"])
 
     def test_get_workspace_settings(self):
         # 1. Unauthenticated gets 401

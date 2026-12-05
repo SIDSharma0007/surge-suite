@@ -533,41 +533,103 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
         serializer = WorkspaceAuditLogSerializer(logs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @staticmethod
+    def _resolve_provider_api_key_for_discovery(user, provider_id, workspace_id=None):
+        """
+        Securely resolves a provider API key for backend-only model discovery.
+        Follows the same precedence as inference: user -> workspace owner -> workspace admin.
+        Only falls back to workspace owner/admin keys if `user` is an active member/owner.
+        """
+        from task.models import UserProviderCredential
+        from task.utils.encryption import decrypt_value
+
+        try:
+            cred = UserProviderCredential.objects.get(user=user, provider=provider_id)
+            key = decrypt_value(cred.encrypted_api_key)
+            if key:
+                return key
+        except (UserProviderCredential.DoesNotExist, Exception):
+            pass
+
+        if not workspace_id:
+            return None
+
+        try:
+            workspace = Workspace.objects.select_related('owner').get(pk=workspace_id)
+        except (Workspace.DoesNotExist, ValueError, Exception):
+            return None
+
+        # Enforce RBAC: only active members/owner of this workspace may inherit owner/admin keys
+        if get_user_workspace_role(user, workspace) not in (ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER):
+            return None
+
+        if workspace.owner_id:
+            try:
+                cred = UserProviderCredential.objects.get(user=workspace.owner, provider=provider_id)
+                key = decrypt_value(cred.encrypted_api_key)
+                if key:
+                    return key
+            except (UserProviderCredential.DoesNotExist, Exception):
+                pass
+
+        admin_memberships = workspace.memberships.filter(
+            role=WorkspaceMembership.ROLE_ADMIN,
+            status=WorkspaceMembership.STATUS_ACTIVE,
+        ).select_related('user')
+        for membership in admin_memberships:
+            try:
+                cred = UserProviderCredential.objects.get(user=membership.user, provider=provider_id)
+                key = decrypt_value(cred.encrypted_api_key)
+                if key:
+                    return key
+            except (UserProviderCredential.DoesNotExist, Exception):
+                continue
+
+        return None
+
     @action(detail=False, methods=['get'], url_path='ai-providers', permission_classes=[IsAuthenticatedOr401])
     def ai_providers(self, request):
-        registry = {
-            "simulated": {
-                "display_name": "Simulated",
-                "models": ["dev-mock"]
-            },
-            "gemini": {
-                "display_name": "Google AI Studio / Gemini",
-                "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-1.5-flash", "gemini-1.5-pro"]
-            },
-            "groq": {
-                "display_name": "Groq",
-                "models": ["llama-3.3-70b-versatile", "llama3-8b-8192", "mixtral-8x7b-32768"]
-            },
-            "nvidia_nim": {
-                "display_name": "NVIDIA NIM",
-                "models": [
-                    "meta/llama-3.2-11b-vision-instruct",
-                    "meta/llama-3.2-3b-instruct",
-                    "meta/llama-3.2-1b-instruct",
-                    "nvidia/llama-3.1-nemotron-70b-instruct",
-                    "meta/llama-3.3-70b-instruct"
-                ]
-            },
-            "openclaw": {
-                "display_name": "OpenClaw",
-                "models": ["gpt-3.5-turbo", "gpt-4"]
-            },
-            "opencode": {
-                "display_name": "OpenCode",
-                "models": ["gpt-3.5-turbo", "gpt-4"]
-            }
-        }
-        return Response(registry, status=status.HTTP_200_OK)
+        from task.services.provider_catalog import get_all_providers_metadata
+
+        providers = get_all_providers_metadata()
+        for p_id, meta in providers.items():
+            meta["models_endpoint"] = f"/api/v1/workspaces/ai-providers/{p_id}/models/"
+        return Response(providers, status=status.HTTP_200_OK)
+
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path=r'ai-providers/(?P<provider>[^/.]+)/models',
+        url_name='ai-provider-models',
+        permission_classes=[IsAuthenticatedOr401],
+    )
+    def ai_provider_models(self, request, provider=None):
+        from task.services.provider_catalog import get_provider_spec
+        from task.services.model_discovery import ModelDiscoveryService
+
+        spec = get_provider_spec(provider)
+        if not spec:
+            return Response(
+                {"error": f"Unsupported provider: '{provider}'"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        refresh_raw = str(request.query_params.get("refresh", "")).strip().lower()
+        force_refresh = refresh_raw in ("1", "true", "yes")
+        workspace_id = request.query_params.get("workspace_id")
+
+        resolved_key = None
+        if spec.credential_configurable:
+            resolved_key = self._resolve_provider_api_key_for_discovery(
+                request.user, spec.id, workspace_id=workspace_id
+            )
+
+        result = ModelDiscoveryService.discover_models(
+            spec.id,
+            api_key=resolved_key,
+            force_refresh=force_refresh,
+        )
+        return Response(result, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get', 'put', 'patch'], url_path='settings', url_name='settings', permission_classes=[IsAuthenticatedOr401, IsWorkspaceMember])
     def workspace_settings(self, request, pk=None):
@@ -612,17 +674,25 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
         policy_engine_enabled = request.data.get("policy_engine_enabled")
         workflow_execution_enabled = request.data.get("workflow_execution_enabled")
 
-        SUPPORTED_PROVIDERS = ["simulated", "gemini", "groq", "nvidia_nim", "openclaw", "opencode"]
+        from task.services.provider_catalog import get_supported_provider_ids
+        supported_providers = get_supported_provider_ids()
         if ai_provider is not None:
-            if ai_provider not in SUPPORTED_PROVIDERS:
+            normalized_provider = str(ai_provider).strip().lower()
+            if normalized_provider not in supported_providers:
                 return Response(
                     {"error": f"Unsupported provider: '{ai_provider}'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            workspace.ai_provider = ai_provider
+            workspace.ai_provider = normalized_provider
 
         if ai_model is not None:
-            workspace.ai_model = ai_model
+            trimmed_model = str(ai_model).strip()
+            if not trimmed_model:
+                return Response(
+                    {"error": "AI model cannot be empty. Please select a verified free model."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            workspace.ai_model = trimmed_model
 
         if system_prompt is not None:
             trimmed = str(system_prompt).strip()

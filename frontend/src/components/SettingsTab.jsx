@@ -1,7 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { settingsServices } from '../services/settingsServices';
 import { workspaceServices } from '../services/workspaceServices';
 import { useTheme } from '../context/ThemeContext';
+import {
+  filterVerifiedFreeModels,
+  formatModelOptionLabel,
+  resolveSelectedModelAfterDiscovery,
+  getEmptyDropdownPlaceholder,
+  getProviderDisplayName,
+} from '../utils/modelDiscovery';
 import { 
   Eye, 
   EyeOff, 
@@ -61,14 +68,30 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
     }
   };
 
-  // Provider registry state from backend
+  // Provider registry metadata state from backend
   const [registry, setRegistry] = useState({});
   
   // Workspace settings state
   const [workspaceSettingsLoading, setWorkspaceSettingsLoading] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState('simulated');
-  const [selectedModel, setSelectedModel] = useState('dev-mock');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [savedWorkspaceProvider, setSavedWorkspaceProvider] = useState('simulated');
+  const [savedWorkspaceModel, setSavedWorkspaceModel] = useState('dev-mock');
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
+
+  // Dynamic free-model discovery state
+  const [discoveredModels, setDiscoveredModels] = useState([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsStatus, setModelsStatus] = useState('idle');
+  const [modelsMessage, setModelsMessage] = useState(null);
+  const [modelsMeta, setModelsMeta] = useState({
+    cached: false,
+    fetchedAt: null,
+    filteredOutCount: 0,
+    totalDiscovered: 0,
+  });
+  const [savedModelUnavailable, setSavedModelUnavailable] = useState(false);
+  const modelFetchSeqRef = useRef(0);
 
   // Credentials configurations state
   const [providers, setProviders] = useState([]);
@@ -308,13 +331,107 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
     }
   };
 
+  const fetchProviderModels = useCallback(async (
+    providerId,
+    {
+      refresh = false,
+      isProviderSwitch = false,
+      currentModelOverride = null,
+      savedProviderOverride = null,
+      savedModelOverride = null,
+    } = {}
+  ) => {
+    if (!providerId) return;
+    const reqId = ++modelFetchSeqRef.current;
+
+    setModelsLoading(true);
+    setModelsMessage(null);
+    if (isProviderSwitch) {
+      setDiscoveredModels([]);
+      setSelectedModel('');
+      setSavedModelUnavailable(false);
+    }
+
+    try {
+      const res = await workspaceServices.listProviderModels(providerId, {
+        workspaceId: activeWorkspaceId,
+        refresh,
+      });
+
+      // Ignore stale responses if the user switched providers while request was in flight
+      if (reqId !== modelFetchSeqRef.current) return;
+
+      const data = res.data || {};
+      const verifiedModels = filterVerifiedFreeModels(data.models);
+      setDiscoveredModels(verifiedModels);
+      setModelsStatus(data.status || (verifiedModels.length > 0 ? 'ok' : 'no_free_models'));
+      setModelsMessage(data.message || null);
+      setModelsMeta({
+        cached: Boolean(data.cached),
+        fetchedAt: data.fetched_at || null,
+        filteredOutCount: Number(data.filtered_out_count || 0),
+        totalDiscovered: Number(data.total_discovered || verifiedModels.length),
+      });
+
+      const effectiveCurrent = currentModelOverride !== null ? currentModelOverride : selectedModel;
+      const effectiveSavedProvider = savedProviderOverride !== null ? savedProviderOverride : savedWorkspaceProvider;
+      const effectiveSavedModel = savedModelOverride !== null ? savedModelOverride : savedWorkspaceModel;
+
+      const { nextModel, savedModelUnavailable: unavailable } = resolveSelectedModelAfterDiscovery(
+        verifiedModels,
+        effectiveCurrent,
+        {
+          isProviderSwitch,
+          savedWorkspaceProvider: effectiveSavedProvider,
+          savedWorkspaceModel: effectiveSavedModel,
+          selectedProvider: providerId,
+        }
+      );
+
+      setSelectedModel(nextModel);
+      setSavedModelUnavailable(unavailable);
+    } catch (err) {
+      if (reqId !== modelFetchSeqRef.current) return;
+      console.error(err);
+      setDiscoveredModels([]);
+      setModelsStatus('error');
+      setModelsMessage(
+        err.response?.data?.error ||
+        'Failed to dynamically discover models from this provider. Click Refresh to try again.'
+      );
+      setModelsMeta({
+        cached: false,
+        fetchedAt: null,
+        filteredOutCount: 0,
+        totalDiscovered: 0,
+      });
+      setSelectedModel('');
+      setSavedModelUnavailable(false);
+    } finally {
+      if (reqId === modelFetchSeqRef.current) {
+        setModelsLoading(false);
+      }
+    }
+  }, [activeWorkspaceId, selectedModel, savedWorkspaceProvider, savedWorkspaceModel]);
+
   const fetchWorkspaceSettings = async () => {
     if (!activeWorkspaceId) return;
     setWorkspaceSettingsLoading(true);
     try {
       const res = await workspaceServices.getSettings(activeWorkspaceId);
-      setSelectedProvider(res.data.ai_provider || 'simulated');
-      setSelectedModel(res.data.ai_model || 'dev-mock');
+      const prov = res.data.ai_provider || 'simulated';
+      const mod = res.data.ai_model || '';
+      setSelectedProvider(prov);
+      setSelectedModel(mod);
+      setSavedWorkspaceProvider(prov);
+      setSavedWorkspaceModel(mod);
+      await fetchProviderModels(prov, {
+        refresh: false,
+        isProviderSwitch: false,
+        currentModelOverride: mod,
+        savedProviderOverride: prov,
+        savedModelOverride: mod,
+      });
     } catch (err) {
       console.error(err);
       setError("Failed to load workspace settings.");
@@ -331,28 +448,46 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
     fetchWorkspaceSettings();
   }, [activeWorkspaceId]);
 
-  // Handle provider selection change and automatically pick the first model of the new provider
+  // Handle provider selection change by dynamically querying verified free models
   const handleProviderChange = (prov) => {
     setSelectedProvider(prov);
-    const models = registry[prov]?.models || [];
-    setSelectedModel(models[0] || '');
+    fetchProviderModels(prov, {
+      refresh: false,
+      isProviderSwitch: true,
+    });
+  };
+
+  const handleRefreshModels = () => {
+    fetchProviderModels(selectedProvider, {
+      refresh: true,
+      isProviderSwitch: false,
+    });
   };
 
   const handleSaveWorkspaceSettings = async () => {
     if (!activeWorkspaceId) return;
+    const isVerifiedSelection = discoveredModels.some(m => m.id === selectedModel);
+    if (!selectedModel || !isVerifiedSelection) {
+      showNotification("Please select a verified free model before saving.", true);
+      return;
+    }
+
     setWorkspaceSaving(true);
     try {
       await workspaceServices.updateSettings(activeWorkspaceId, {
         ai_provider: selectedProvider,
         ai_model: selectedModel
       });
+      setSavedWorkspaceProvider(selectedProvider);
+      setSavedWorkspaceModel(selectedModel);
+      setSavedModelUnavailable(false);
       showNotification("Workspace settings saved successfully.");
       if (onWorkspaceUpdated) {
         await onWorkspaceUpdated();
       }
     } catch (err) {
       console.error(err);
-      showNotification("Failed to save workspace settings.", true);
+      showNotification(err.response?.data?.error || "Failed to save workspace settings.", true);
     } finally {
       setWorkspaceSaving(false);
     }
@@ -395,6 +530,10 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
       const credsRes = await settingsServices.listProviders();
       setProviders(credsRes.data);
       setInputs(prev => ({ ...prev, [provider]: '' }));
+      // Immediately refresh live free models if this is the active provider
+      if (provider === selectedProvider) {
+        fetchProviderModels(provider, { refresh: true, isProviderSwitch: false });
+      }
     } catch (err) {
       console.error(err);
       showNotification(`Failed to save key.`, true);
@@ -414,6 +553,9 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
       showNotification(`API Key removed successfully.`);
       const credsRes = await settingsServices.listProviders();
       setProviders(credsRes.data);
+      if (provider === selectedProvider) {
+        fetchProviderModels(provider, { refresh: true, isProviderSwitch: false });
+      }
     } catch (err) {
       console.error(err);
       showNotification(`Failed to remove key.`, true);
@@ -423,16 +565,30 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
   };
 
   const getProviderDescription = (providerId) => {
+    if (registry[providerId]?.description) {
+      return registry[providerId].description;
+    }
     const descs = {
-      gemini: "Power agentic workflows using Google's Gemini models.",
-      groq: "Ultra-fast inference gateway compatible with Llama and Mixtral.",
-      nvidia_nim: "Accelerated model execution from NVIDIA's NIM catalog.",
+      gemini: "Power agentic workflows using Google's free-tier Gemini & Gemma models.",
+      openrouter: "Unified gateway dynamically filtered to verified $0.00 free models.",
+      groq: "Ultra-fast inference gateway with a permanent rate-limited Free Plan.",
+      nvidia_nim: "Hosted model catalog on NVIDIA's free rate-limited prototyping tier.",
+      openai: "OpenAI API (paid pay-as-you-go; no permanently free API models).",
+      anthropic: "Anthropic Claude API (paid API only; no permanently free models).",
       openclaw: "Local OpenAI-compatible API gateway and MCP router.",
-      opencode: "Dedicated code assistance gateway and coder runtimes.",
+      opencode: "Dedicated local code assistance gateway and coder runtimes.",
       simulated: "Run in offline, mock-only simulation mode for tests."
     };
     return descs[providerId] || "";
   };
+
+  const selectedModelObj = discoveredModels.find(m => m.id === selectedModel) || null;
+  const canSaveWorkspaceModel =
+    isOwnerOrAdmin &&
+    !workspaceSaving &&
+    !modelsLoading &&
+    Boolean(selectedModel) &&
+    Boolean(selectedModelObj);
 
   if (loading) {
     return (
@@ -570,39 +726,178 @@ export default function SettingsTab({ activeWorkspaceId, userRole = 'OWNER', isO
                   </div>
 
                   <div style={styles.formGroup}>
-                    <label style={styles.formLabel}>AI Model</label>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <label style={styles.formLabel}>AI Model</label>
+                        <span style={styles.freeOnlyPill}>Free Models Only</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRefreshModels}
+                        disabled={modelsLoading || workspaceSaving}
+                        title="Refresh live model catalog from provider"
+                        style={{
+                          ...styles.refreshModelsBtn,
+                          opacity: modelsLoading ? 0.6 : 1,
+                          cursor: modelsLoading ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <RefreshCw
+                          size={12}
+                          style={{
+                            marginRight: '4px',
+                            animation: modelsLoading ? 'spin 0.9s linear infinite' : 'none',
+                          }}
+                        />
+                        {modelsLoading ? 'Discovering...' : 'Refresh'}
+                      </button>
+                    </div>
                     <select
                       value={selectedModel}
-                      onChange={(e) => setSelectedModel(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedModel(e.target.value);
+                        setSavedModelUnavailable(false);
+                      }}
                       style={{
                         ...styles.selectDropdown,
-                        opacity: !isOwnerOrAdmin ? 0.6 : 1,
-                        cursor: !isOwnerOrAdmin ? 'not-allowed' : 'pointer',
+                        opacity: (!isOwnerOrAdmin || modelsLoading || discoveredModels.length === 0) ? 0.65 : 1,
+                        cursor: (!isOwnerOrAdmin || modelsLoading || discoveredModels.length === 0) ? 'not-allowed' : 'pointer',
                       }}
-                      disabled={!isOwnerOrAdmin || workspaceSaving}
+                      disabled={!isOwnerOrAdmin || workspaceSaving || modelsLoading || discoveredModels.length === 0}
                     >
-                      {(registry[selectedProvider]?.models || []).map(modelId => (
-                        <option 
-                          key={modelId} 
-                          value={modelId}
+                      {modelsLoading || discoveredModels.length === 0 ? (
+                        <option
+                          value=""
                           style={{
                             backgroundColor: 'var(--bg-card)',
-                            color: 'var(--text-primary)',
+                            color: 'var(--text-secondary)',
                           }}
                         >
-                          {modelId}
+                          {getEmptyDropdownPlaceholder(modelsStatus, modelsLoading)}
                         </option>
-                      ))}
+                      ) : (
+                        <>
+                          {!selectedModel && (
+                            <option
+                              value=""
+                              disabled
+                              style={{
+                                backgroundColor: 'var(--bg-card)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              Select a verified free model...
+                            </option>
+                          )}
+                          {discoveredModels.map(model => (
+                            <option
+                              key={model.id}
+                              value={model.id}
+                              style={{
+                                backgroundColor: 'var(--bg-card)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {formatModelOptionLabel(model)}
+                            </option>
+                          ))}
+                        </>
+                      )}
                     </select>
                   </div>
                 </div>
+
+                {/* Selected Model Metadata & Verification Summary */}
+                {!modelsLoading && selectedModelObj && (
+                  <div style={styles.modelMetaBanner}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                      <CheckCircle size={13} style={{ color: 'var(--status-success, #22c55e)', flexShrink: 0 }} />
+                      <span style={{ color: 'var(--text-primary)', fontWeight: '600' }}>
+                        {selectedModelObj.display_name}
+                      </span>
+                      <code style={styles.modelIdChip}>{selectedModelObj.id}</code>
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        • {discoveredModels.length} verified free {discoveredModels.length === 1 ? 'model' : 'models'}
+                        {modelsMeta.filteredOutCount > 0
+                          ? ` (${modelsMeta.filteredOutCount} paid/non-chat excluded)`
+                          : ''}
+                        {modelsMeta.cached ? ' • Cached' : ' • Live'}
+                      </span>
+                    </div>
+                    {selectedModelObj.rate_limit_note && (
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                        {selectedModelObj.rate_limit_note}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Saved Model No Longer in Verified Free Catalog Notice */}
+                {!modelsLoading && savedModelUnavailable && savedWorkspaceModel && (
+                  <div style={styles.modelWarningBanner}>
+                    <AlertCircle size={15} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '1px' }} />
+                    <div>
+                      <strong>Saved workspace model not in verified free catalog:</strong>{' '}
+                      <code style={styles.modelIdChip}>{savedWorkspaceModel}</code> is either paid, deprecated, or could not be verified as free for{' '}
+                      {getProviderDisplayName(selectedProvider, registry)}. Select a verified free model above and save to update.
+                    </div>
+                  </div>
+                )}
+
+                {/* Provider Empty / API Key Required / Error Status Banner */}
+                {!modelsLoading && modelsMessage && (
+                  <div
+                    style={{
+                      ...styles.modelStatusBanner,
+                      ...(modelsStatus === 'error' || modelsStatus === 'provider_unavailable'
+                        ? styles.modelStatusBannerError
+                        : styles.modelStatusBannerInfo),
+                    }}
+                  >
+                    <AlertCircle
+                      size={15}
+                      style={{
+                        color:
+                          modelsStatus === 'error' || modelsStatus === 'provider_unavailable'
+                            ? 'var(--status-error, #ef4444)'
+                            : 'var(--text-secondary)',
+                        flexShrink: 0,
+                        marginTop: '1px',
+                      }}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <span>{modelsMessage}</span>
+                      {modelsMeta.filteredOutCount > 0 && modelsStatus === 'no_free_models' && (
+                        <span style={{ color: 'var(--text-muted)', marginLeft: '6px' }}>
+                          ({modelsMeta.filteredOutCount} paid or unverified models excluded)
+                        </span>
+                      )}
+                    </div>
+                    {(modelsStatus === 'error' || modelsStatus === 'rate_limited' || modelsStatus === 'provider_unavailable') && (
+                      <button
+                        type="button"
+                        onClick={handleRefreshModels}
+                        style={styles.retryInlineBtn}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {isOwnerOrAdmin && (
                   <button
                     type="button"
                     onClick={handleSaveWorkspaceSettings}
-                    style={{ ...styles.btn, ...styles.btnSave, marginTop: '8px', alignSelf: 'flex-start' }}
-                    disabled={workspaceSaving}
+                    style={{
+                      ...styles.btn,
+                      ...styles.btnSave,
+                      marginTop: '4px',
+                      alignSelf: 'flex-start',
+                      opacity: canSaveWorkspaceModel ? 0.95 : 0.45,
+                      cursor: canSaveWorkspaceModel ? 'pointer' : 'not-allowed',
+                    }}
+                    disabled={!canSaveWorkspaceModel}
                   >
                     <Save size={14} style={{ marginRight: '6px' }} />
                     {workspaceSaving ? 'Saving...' : 'Save Workspace Settings'}
@@ -1373,6 +1668,86 @@ const styles = {
     fontSize: 'var(--text-sm)',
     outline: 'none',
     cursor: 'pointer',
+  },
+  freeOnlyPill: {
+    fontSize: '10.5px',
+    fontWeight: '600',
+    padding: '2px 7px',
+    borderRadius: '999px',
+    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+    color: 'var(--status-success, #22c55e)',
+    border: '1px solid rgba(34, 197, 94, 0.25)',
+    letterSpacing: '0.2px',
+  },
+  refreshModelsBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '3px 8px',
+    fontSize: '11px',
+    fontWeight: '600',
+    color: 'var(--text-secondary)',
+    backgroundColor: 'transparent',
+    border: '1px solid var(--border-medium)',
+    borderRadius: 'var(--radius-sm)',
+    transition: 'var(--transition-all)',
+  },
+  modelMetaBanner: {
+    padding: '10px 14px',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'rgba(34, 197, 94, 0.05)',
+    border: '1px solid rgba(34, 197, 94, 0.18)',
+    fontSize: '12px',
+    lineHeight: '1.45',
+  },
+  modelIdChip: {
+    fontFamily: 'monospace',
+    fontSize: '11px',
+    padding: '2px 6px',
+    borderRadius: '4px',
+    backgroundColor: 'var(--border-light)',
+    color: 'var(--text-primary)',
+  },
+  modelWarningBanner: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '10px',
+    padding: '10px 14px',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+    border: '1px solid rgba(245, 158, 11, 0.25)',
+    color: 'var(--text-primary)',
+    fontSize: '12px',
+    lineHeight: '1.5',
+  },
+  modelStatusBanner: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '10px',
+    padding: '10px 14px',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '12px',
+    lineHeight: '1.5',
+  },
+  modelStatusBannerInfo: {
+    backgroundColor: 'rgba(100, 116, 139, 0.08)',
+    border: '1px solid var(--border-medium)',
+    color: 'var(--text-secondary)',
+  },
+  modelStatusBannerError: {
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    border: '1px solid rgba(239, 68, 68, 0.2)',
+    color: 'var(--status-error, #ef4444)',
+  },
+  retryInlineBtn: {
+    padding: '4px 10px',
+    fontSize: '11px',
+    fontWeight: '600',
+    borderRadius: 'var(--radius-sm)',
+    border: '1px solid currentColor',
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    cursor: 'pointer',
+    flexShrink: 0,
   },
   grid: {
     display: 'flex',

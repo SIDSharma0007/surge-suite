@@ -27,6 +27,7 @@ import {
   isModuleAllowed,
   hasWorkspacePermission,
 } from '../utils/rbac';
+import { getProviderDisplayName } from '../utils/modelDiscovery';
 import { 
   LayoutGrid, 
   Table, 
@@ -1121,18 +1122,6 @@ export default function Dashboard() {
                 (() => {
                   const activeWorkspaceObj = workspaces.find(w => w.id === activeWorkspaceId);
                   const isRealExecution = activeWorkspaceObj?.ai_provider && activeWorkspaceObj?.ai_provider !== 'simulated';
-                  
-                  const getProviderDisplayName = (pId) => {
-                    const names = {
-                      simulated: "Simulated",
-                      gemini: "Google AI Studio / Gemini",
-                      groq: "Groq",
-                      nvidia_nim: "NVIDIA NIM",
-                      openclaw: "OpenClaw",
-                      opencode: "OpenCode"
-                    };
-                    return names[pId] || pId;
-                  };
 
                   return (
                     <div className="tasks-container-redesign">

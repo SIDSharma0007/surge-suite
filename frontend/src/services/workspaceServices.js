@@ -103,10 +103,26 @@ export const workspaceServices = {
   },
 
   /**
-   * Retrieve centralized list of backend AI providers and their models.
+   * Retrieve centralized metadata for supported backend AI providers.
    */
   listAIProviders() {
     return api.get('/workspaces/ai-providers/');
+  },
+
+  /**
+   * Dynamically discover verified completely free models for a specific AI provider.
+   * @param {string} provider - Canonical provider identifier (e.g. 'gemini', 'openrouter', 'nvidia_nim')
+   * @param {object} [options]
+   * @param {string|null} [options.workspaceId] - Active workspace UUID for inherited credential resolution
+   * @param {boolean} [options.refresh=false] - Bypass backend cache and query provider live
+   */
+  listProviderModels(provider, { workspaceId = null, refresh = false } = {}) {
+    const params = new URLSearchParams();
+    if (workspaceId) params.set('workspace_id', workspaceId);
+    if (refresh) params.set('refresh', 'true');
+    const query = params.toString();
+    const encoded = encodeURIComponent(provider);
+    return api.get(`/workspaces/ai-providers/${encoded}/models/${query ? `?${query}` : ''}`);
   },
 
   /**
