@@ -38,11 +38,60 @@ ACCESS_DESTRUCTIVE = "DESTRUCTIVE"
 ACCESS_REQUIRES_APPROVAL = "REQUIRES_APPROVAL"
 
 class CapabilityRegistry:
-    def __init__(self, user=None, workspace=None):
+    def __init__(self, user=None, workspace=None, require_context: bool = False):
         self.user = user
         self.workspace = workspace
+        self.require_context = require_context
         self.capabilities = {}
         self.register_default_capabilities()
+
+    def _authorize_tool(self, name: str, arguments: dict = None) -> tuple[bool, str]:
+        """
+        Enforce centralized workspace RBAC and cross-workspace argument isolation
+        whenever user/workspace context is present or required.
+        """
+        if not self.require_context and self.user is None and self.workspace is None:
+            return True, ""
+
+        from workspace.rbac import (
+            ROLE_NONE,
+            ROLE_VIEWER,
+            ROLE_ADMIN,
+            ROLE_HIERARCHY,
+            get_user_workspace_role,
+        )
+
+        if not self.user or not getattr(self.user, "is_authenticated", False) or not self.workspace:
+            return False, "Permission Denied: Authenticated user and active workspace are required."
+        if getattr(self.workspace, "is_archived", False):
+            return False, "Permission Denied: Cannot execute tools in an archived workspace."
+
+        role = get_user_workspace_role(self.user, self.workspace)
+        if role == ROLE_NONE:
+            return False, "Permission Denied: You do not have active membership in this workspace."
+
+        # Cross-workspace argument guard
+        if isinstance(arguments, dict):
+            active_ws_id = str(self.workspace.id)
+            for key in ("workspace_id", "workspace"):
+                if key in arguments and arguments[key] is not None and str(arguments[key]).strip():
+                    if str(arguments[key]).strip() != active_ws_id:
+                        return False, "Permission Denied: Cross-workspace tool execution is prohibited."
+
+        cap = self.capabilities.get(name)
+        if not cap:
+            return False, f"Tool '{name}' is not registered."
+
+        access = cap.get("access", ACCESS_READ)
+        if role == ROLE_VIEWER and access != ACCESS_READ:
+            return False, f"Permission Denied: Read-only VIEWER role cannot execute '{name}'."
+
+        # Admin-only privileged capabilities
+        if name in ("builtin.database.query", "bash.execute"):
+            if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY[ROLE_ADMIN]:
+                return False, f"Permission Denied: Tool '{name}' requires ADMIN or OWNER role in this workspace."
+
+        return True, ""
 
     def register_tool(self, name, description, schema, handler, tool_type, access=ACCESS_READ):
         self.capabilities[name] = {
@@ -55,20 +104,26 @@ class CapabilityRegistry:
         }
 
     def discover_capabilities(self) -> list[dict]:
-        return [
-            {
+        discovered = []
+        for cap in self.capabilities.values():
+            allowed, _ = self._authorize_tool(cap["name"])
+            if not allowed:
+                continue
+            discovered.append({
                 "name": cap["name"],
                 "description": cap["description"],
                 "schema": cap["schema"],
                 "type": cap["type"],
                 "access": cap.get("access", ACCESS_READ)
-            }
-            for cap in self.capabilities.values()
-        ]
+            })
+        return discovered
 
     def execute_tool(self, name: str, arguments: dict, **kwargs) -> dict:
         if name not in self.capabilities:
             return {"error": f"Tool '{name}' is not registered."}
+        allowed, err_msg = self._authorize_tool(name, arguments or {})
+        if not allowed:
+            return {"error": err_msg}
         try:
             handler = self.capabilities[name]["handler"]
             return handler(arguments, **kwargs)

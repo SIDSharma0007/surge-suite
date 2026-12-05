@@ -32,6 +32,8 @@ PROVIDER_CREDENTIAL_ENCRYPTION_KEY = config(
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config("DEBUG", default=True, cast=bool)
+# Demo persona switching is strictly opt-in and disabled by default in production.
+ENABLE_DEMO_ACCOUNTS = config("ENABLE_DEMO_ACCOUNTS", default=False, cast=bool)
 
 ALLOWED_HOSTS = [h.strip() for h in config("ALLOWED_HOSTS", default="127.0.0.1,localhost,testserver").split(",") if h.strip()]
 for default_host in ("127.0.0.1", "localhost", "testserver"):
@@ -190,4 +192,4 @@ LLM_REQUEST_TIMEOUT = config("LLM_REQUEST_TIMEOUT", default=90, cast=int)
 NVIDIA_NIM_BASE_URL = config("NVIDIA_NIM_BASE_URL", default="https://integrate.api.nvidia.com/v1")
 NVIDIA_NIM_DEFAULT_MODEL = config("NVIDIA_NIM_DEFAULT_MODEL", default="meta/llama-3.2-11b-vision-instruct")
 GROQ_BASE_URL = config("GROQ_BASE_URL", default="https://api.groq.com/openai/v1")
-GROQ_DEFAULT_MODEL = config("GROQ_DEFAULT_MODEL", default="llama-3.3-70b-versatile")
+GROQ_DEFAULT_MODEL = config("GROQ_DEFAULT_MODEL", default="llama-3.3-70b-versatile")

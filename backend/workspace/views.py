@@ -8,15 +8,39 @@ from django.utils import timezone
 from datetime import timedelta
 from django.contrib.auth.models import User
 
-from .models import Workspace, WorkspaceMembership, WorkspaceSkill, WorkspaceContextItem
+from .models import (
+    Workspace,
+    WorkspaceMembership,
+    WorkspaceSkill,
+    WorkspaceContextItem,
+    WorkspaceAuditLog,
+)
 from .serializers import (
-    WorkspaceSerializer, WorkspaceMembershipSerializer,
-    WorkspaceSkillSerializer, WorkspaceContextItemSerializer, UserSerializer
+    WorkspaceSerializer,
+    WorkspaceMembershipSerializer,
+    WorkspaceSkillSerializer,
+    WorkspaceContextItemSerializer,
+    WorkspaceAuditLogSerializer,
+    UserSerializer,
 )
 from .permissions import (
     IsWorkspaceOwner, IsWorkspaceMember, IsAuthenticatedOr401,
     IsWorkspaceAdminOrOwner, IsWorkspaceWriter
 )
+from .rbac import (
+    ROLE_OWNER,
+    ROLE_ADMIN,
+    ROLE_MEMBER,
+    ROLE_VIEWER,
+    PERM_SETTINGS_EDIT,
+    PERM_CONTEXT_WRITE,
+    PERM_CONTEXT_DELETE,
+    get_user_workspace_role,
+    has_workspace_permission,
+    can_manage_member_action,
+)
+from users.models import UserProfile, get_or_create_user_profile, normalize_surge_uid, is_valid_surge_uid
+from users.services.mongo_sync import mongo_store
 
 class WorkspaceViewSet(viewsets.ModelViewSet):
     queryset = Workspace.objects.all()
@@ -24,12 +48,13 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticatedOr401]
 
     def get_queryset(self):
-        # Return only workspaces where user is owner or member, and not archived
+        # Return only workspaces where user is owner or active member, and not archived
         user = self.request.user
         queryset = Workspace.objects.filter(
             owner=user
         ) | Workspace.objects.filter(
-            memberships__user=user
+            memberships__user=user,
+            memberships__status=WorkspaceMembership.STATUS_ACTIVE,
         )
         # Exclude archived from normal list
         return queryset.filter(is_archived=False).distinct()
@@ -63,6 +88,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        mongo_store.sync_workspace(workspace)
         response_serializer = self.get_serializer(workspace)
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
 
@@ -108,11 +134,11 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
             'skills', 'context', 'context_summary', 'remove_context', 'members'
         ]:
             return [IsAuthenticatedOr401(), IsWorkspaceMember()]
-        elif self.action in ['remove_skill']:
+        elif self.action in ['remove_skill', 'member_detail', 'audit_logs']:
             return [IsAuthenticatedOr401(), IsWorkspaceAdminOrOwner()]
         elif self.action in [
             'update', 'partial_update', 'destroy', 'archive', 'restore',
-            'member_detail'
+            'transfer_ownership'
         ]:
             return [IsAuthenticatedOr401(), IsWorkspaceOwner()]
         return [IsAuthenticatedOr401()]
@@ -175,8 +201,47 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['get'], url_path='resolve-uid', permission_classes=[IsAuthenticatedOr401])
+    def resolve_uid(self, request):
+        """
+        GET /api/v1/workspaces/resolve-uid/?uid=usr_xxxxxx
+        Resolves a registered user's public identity by exact Surge UID.
+        Never exposes biometric embeddings, passwords, or internal DB IDs.
+        """
+        raw_uid = request.query_params.get('uid', '')
+        uid = normalize_surge_uid(raw_uid)
+        if not uid:
+            return Response(
+                {"error": "A Surge UID (e.g. usr_a7k9m2) is required."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if not is_valid_surge_uid(uid):
+            return Response(
+                {"error": "Invalid Surge UID format. Expected 'usr_' followed by up to 6 alphanumeric characters."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        profile = UserProfile.objects.select_related('user').filter(surge_uid=uid).first()
+        if not profile or not profile.user.is_active:
+            return Response(
+                {"error": f"No registered Surge Suite user found for UID '{uid}'."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        return Response({
+            "surge_uid": profile.surge_uid,
+            "name": profile.display_name,
+            "joined_at": profile.created_at.isoformat(),
+        }, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=['get'], url_path='users', permission_classes=[IsAuthenticatedOr401])
     def list_all_users(self, request):
+        from django.conf import settings
+        if not (getattr(settings, 'DEBUG', False) and getattr(settings, 'ENABLE_DEMO_ACCOUNTS', False)):
+            return Response(
+                {"error": "Global user directory listing is disabled. Look up members by their Surge UID using /workspaces/resolve-uid/."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         users = User.objects.exclude(id=request.user.id)
         serializer = UserSerializer(users, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -187,82 +252,286 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
         self.check_object_permissions(request, workspace)
 
         if request.method == 'GET':
-            memberships = workspace.memberships.all()
+            memberships = workspace.memberships.select_related('user').all().order_by('created_at')
             serializer = WorkspaceMembershipSerializer(memberships, many=True)
             return Response(serializer.data, status=status.HTTP_200_OK)
 
-        # POST: Add member (IsWorkspaceOwner check)
-        if workspace.owner != request.user:
+        # POST: Add member (OWNER always; ADMIN when allow_admin_member_management is enabled)
+        role = str(request.data.get('role') or WorkspaceMembership.ROLE_MEMBER).upper().strip()
+        raw_surge_uid = request.data.get('surge_uid')
+        raw_user_id = request.data.get('user_id')
+
+        # Validate actor permissions first so unauthorized callers always receive 403
+        pre_allowed, pre_err, pre_status = can_manage_member_action(
+            actor=request.user,
+            workspace=workspace,
+            action="add",
+            desired_role=role,
+        )
+        if not pre_allowed:
+            return Response({"error": pre_err}, status=pre_status)
+
+        target_user = None
+        if raw_surge_uid is not None and str(raw_surge_uid).strip():
+            uid = normalize_surge_uid(str(raw_surge_uid))
+            if not is_valid_surge_uid(uid):
+                return Response(
+                    {"error": "Invalid Surge UID format. Expected 'usr_' followed by up to 6 alphanumeric characters."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            profile = UserProfile.objects.select_related('user').filter(surge_uid=uid).first()
+            if not profile or not profile.user.is_active:
+                return Response(
+                    {"error": f"No registered user found with Surge UID '{uid}'."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            target_user = profile.user
+        elif raw_user_id is not None and str(raw_user_id).strip():
+            raw_str = str(raw_user_id).strip()
+            if is_valid_surge_uid(raw_str):
+                profile = UserProfile.objects.select_related('user').filter(surge_uid=normalize_surge_uid(raw_str)).first()
+                target_user = profile.user if profile else None
+            else:
+                try:
+                    target_user = User.objects.filter(pk=int(raw_str)).first()
+                except (ValueError, TypeError):
+                    target_user = None
+            if not target_user:
+                return Response(
+                    {"error": "Target user does not exist."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+        else:
             return Response(
-                {"error": "Only the workspace owner can add members."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        serializer = WorkspaceMembershipSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        user = serializer.validated_data['user']
-        role = serializer.validated_data.get('role', WorkspaceMembership.ROLE_MEMBER)
-
-        if user == workspace.owner:
-            return Response(
-                {"error": "Workspace owner cannot be added as a member."},
+                {"error": "A valid surge_uid is required to add a workspace member."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if WorkspaceMembership.objects.filter(workspace=workspace, user=user).exists():
+        allowed, err_msg, err_status = can_manage_member_action(
+            actor=request.user,
+            workspace=workspace,
+            action="add",
+            target_user=target_user,
+            desired_role=role,
+        )
+        if not allowed:
+            return Response({"error": err_msg}, status=err_status)
+
+        if WorkspaceMembership.objects.filter(workspace=workspace, user=target_user).exists():
             return Response(
                 {"error": "User is already a member of this workspace."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        membership = WorkspaceMembership.objects.create(
-            workspace=workspace,
-            user=user,
-            role=role
-        )
+        with transaction.atomic():
+            membership = WorkspaceMembership.objects.create(
+                workspace=workspace,
+                user=target_user,
+                role=role,
+                status=WorkspaceMembership.STATUS_ACTIVE,
+            )
+            target_profile = get_or_create_user_profile(target_user)
+            WorkspaceAuditLog.objects.create(
+                workspace=workspace,
+                actor=request.user,
+                target_user=target_user,
+                action=WorkspaceAuditLog.ACTION_MEMBER_ADDED,
+                details={
+                    "target_surge_uid": target_profile.surge_uid,
+                    "role": role,
+                },
+            )
 
+        mongo_store.sync_membership(membership)
         response_serializer = WorkspaceMembershipSerializer(membership)
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
 
-    @action(detail=True, methods=['patch', 'put', 'delete'], url_path=r'members/(?P<user_id>[^/.]+)', permission_classes=[IsAuthenticatedOr401, IsWorkspaceOwner])
+    @action(detail=True, methods=['patch', 'put', 'delete'], url_path=r'members/(?P<user_id>[^/.]+)', permission_classes=[IsAuthenticatedOr401, IsWorkspaceAdminOrOwner])
     def member_detail(self, request, pk=None, user_id=None):
         workspace = get_object_or_404(Workspace, pk=pk)
         self.check_object_permissions(request, workspace)
 
-        if str(workspace.owner.id) == str(user_id):
+        # Resolve target user by Surge UID or numeric PK
+        target_user = None
+        if is_valid_surge_uid(str(user_id)):
+            profile = UserProfile.objects.select_related('user').filter(
+                surge_uid=normalize_surge_uid(str(user_id))
+            ).first()
+            target_user = profile.user if profile else None
+        else:
+            try:
+                target_user = User.objects.filter(pk=int(user_id)).first()
+            except (ValueError, TypeError):
+                target_user = None
+
+        if target_user and target_user.id == workspace.owner_id:
             action_verb = "modify the role of" if request.method in ['PATCH', 'PUT'] else "remove"
             return Response(
                 {"error": f"Cannot {action_verb} the workspace owner."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        membership = get_object_or_404(WorkspaceMembership, workspace=workspace, user_id=user_id)
+        if not target_user:
+            return Response({"error": "Workspace member not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        membership = get_object_or_404(WorkspaceMembership, workspace=workspace, user=target_user)
+        target_profile = get_or_create_user_profile(target_user)
 
         if request.method == 'DELETE':
-            membership.delete()
+            allowed, err_msg, err_status = can_manage_member_action(
+                actor=request.user,
+                workspace=workspace,
+                action="remove",
+                target_user=target_user,
+                target_current_role=membership.role,
+            )
+            if not allowed:
+                return Response({"error": err_msg}, status=err_status)
+
+            previous_role = membership.role
+            with transaction.atomic():
+                membership.delete()
+                WorkspaceAuditLog.objects.create(
+                    workspace=workspace,
+                    actor=request.user,
+                    target_user=target_user,
+                    action=WorkspaceAuditLog.ACTION_MEMBER_REMOVED,
+                    details={
+                        "target_surge_uid": target_profile.surge_uid,
+                        "previous_role": previous_role,
+                    },
+                )
+            mongo_store.delete_membership(workspace.id, target_user)
             return Response({"success": True, "message": "Member removed successfully."}, status=status.HTTP_200_OK)
 
         # PATCH / PUT: Update role
-        role = request.data.get('role')
-        if not role:
-            return Response(
-                {"error": "Role is required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        valid_roles = [choice[0] for choice in WorkspaceMembership.ROLE_CHOICES]
-        if role not in valid_roles:
-            return Response(
-                {"error": f"Invalid role: '{role}'. Valid roles are: {', '.join(valid_roles)}."},
-                status=status.HTTP_400_BAD_REQUEST
+        role = str(request.data.get('role') or '').upper().strip()
+        allowed, err_msg, err_status = can_manage_member_action(
+            actor=request.user,
+            workspace=workspace,
+            action="update",
+            target_user=target_user,
+            target_current_role=membership.role,
+            desired_role=role,
+        )
+        if not allowed:
+            return Response({"error": err_msg}, status=err_status)
+
+        previous_role = membership.role
+        with transaction.atomic():
+            membership.role = role
+            membership.save(update_fields=['role'])
+            WorkspaceAuditLog.objects.create(
+                workspace=workspace,
+                actor=request.user,
+                target_user=target_user,
+                action=WorkspaceAuditLog.ACTION_MEMBER_ROLE_CHANGED,
+                details={
+                    "target_surge_uid": target_profile.surge_uid,
+                    "previous_role": previous_role,
+                    "new_role": role,
+                },
             )
 
-        membership.role = role
-        membership.save()
-
+        mongo_store.sync_membership(membership)
         response_serializer = WorkspaceMembershipSerializer(membership)
         return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='transfer-ownership', permission_classes=[IsAuthenticatedOr401, IsWorkspaceOwner])
+    def transfer_ownership(self, request, pk=None):
+        """
+        Explicit, protected operation for the current OWNER to transfer workspace ownership
+        to an existing active workspace member. Previous owner becomes an ADMIN member.
+        """
+        workspace = get_object_or_404(Workspace, pk=pk)
+        self.check_object_permissions(request, workspace)
+
+        raw_uid = request.data.get('target_surge_uid') or request.data.get('surge_uid')
+        raw_user_id = request.data.get('target_user_id') or request.data.get('user_id')
+
+        target_user = None
+        if raw_uid and str(raw_uid).strip():
+            uid = normalize_surge_uid(str(raw_uid))
+            if not is_valid_surge_uid(uid):
+                return Response({"error": "Invalid Surge UID format."}, status=status.HTTP_400_BAD_REQUEST)
+            profile = UserProfile.objects.select_related('user').filter(surge_uid=uid).first()
+            target_user = profile.user if profile else None
+        elif raw_user_id is not None:
+            try:
+                target_user = User.objects.filter(pk=int(raw_user_id)).first()
+            except (ValueError, TypeError):
+                target_user = None
+        else:
+            return Response(
+                {"error": "target_surge_uid is required to transfer workspace ownership."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not target_user:
+            return Response({"error": "Target user not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if target_user.id == workspace.owner_id:
+            return Response({"error": "Target user is already the owner of this workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_membership = WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user=target_user,
+            status=WorkspaceMembership.STATUS_ACTIVE,
+        ).first()
+        if not target_membership:
+            return Response(
+                {"error": "Ownership can only be transferred to an existing active member of this workspace."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        previous_owner = workspace.owner
+        prev_profile = get_or_create_user_profile(previous_owner)
+        target_profile = get_or_create_user_profile(target_user)
+
+        with transaction.atomic():
+            User.objects.select_for_update().get(id=target_user.id)
+            owned_count = Workspace.objects.filter(owner=target_user).count()
+            if owned_count >= 5:
+                return Response(
+                    {"error": "Target user has already reached the maximum limit of 5 owned workspaces."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            target_membership.delete()
+            workspace.owner = target_user
+            workspace.save(update_fields=['owner', 'updated_at'])
+            prev_membership, _ = WorkspaceMembership.objects.update_or_create(
+                workspace=workspace,
+                user=previous_owner,
+                defaults={
+                    'role': WorkspaceMembership.ROLE_ADMIN,
+                    'status': WorkspaceMembership.STATUS_ACTIVE,
+                },
+            )
+            WorkspaceAuditLog.objects.create(
+                workspace=workspace,
+                actor=request.user,
+                target_user=target_user,
+                action=WorkspaceAuditLog.ACTION_OWNERSHIP_TRANSFERRED,
+                details={
+                    "previous_owner_surge_uid": prev_profile.surge_uid,
+                    "new_owner_surge_uid": target_profile.surge_uid,
+                },
+            )
+
+        mongo_store.sync_workspace(workspace)
+        mongo_store.sync_membership(prev_membership)
+        serializer = self.get_serializer(workspace)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='audit-logs', permission_classes=[IsAuthenticatedOr401, IsWorkspaceAdminOrOwner])
+    def audit_logs(self, request, pk=None):
+        workspace = get_object_or_404(Workspace, pk=pk)
+        self.check_object_permissions(request, workspace)
+
+        logs = workspace.audit_logs.select_related('actor', 'target_user').all()[:100]
+        serializer = WorkspaceAuditLogSerializer(logs, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'], url_path='ai-providers', permission_classes=[IsAuthenticatedOr401])
     def ai_providers(self, request):
@@ -316,15 +585,24 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 "institutional_knowledge_enabled": workspace.institutional_knowledge_enabled,
                 "policy_engine_enabled": workspace.policy_engine_enabled,
                 "workflow_execution_enabled": workspace.workflow_execution_enabled,
+                "allow_admin_member_management": workspace.allow_admin_member_management,
             }, status=status.HTTP_200_OK)
 
         # PUT/PATCH: Only ADMIN or OWNER can update workspace settings
-        is_admin_or_owner = workspace.owner == request.user or workspace.memberships.filter(user=request.user, role='ADMIN').exists()
-        if not is_admin_or_owner:
+        if not has_workspace_permission(request.user, workspace, PERM_SETTINGS_EDIT):
             return Response(
                 {"error": "Permission Denied: Only workspace ADMIN or OWNER can modify workspace settings."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
+        allow_admin_member_management = request.data.get("allow_admin_member_management")
+        if allow_admin_member_management is not None:
+            if get_user_workspace_role(request.user, workspace) != ROLE_OWNER:
+                return Response(
+                    {"error": "Permission Denied: Only the workspace OWNER can modify Admin member-management restrictions."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            workspace.allow_admin_member_management = bool(allow_admin_member_management)
 
         ai_provider = request.data.get("ai_provider")
         ai_model = request.data.get("ai_model")
@@ -374,6 +652,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
             workspace.workflow_execution_enabled = bool(workflow_execution_enabled)
 
         workspace.save()
+        mongo_store.sync_workspace(workspace)
         return Response({
             "id": str(workspace.id),
             "name": workspace.name,
@@ -384,6 +663,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
             "institutional_knowledge_enabled": workspace.institutional_knowledge_enabled,
             "policy_engine_enabled": workspace.policy_engine_enabled,
             "workflow_execution_enabled": workspace.workflow_execution_enabled,
+            "allow_admin_member_management": workspace.allow_admin_member_management,
         }, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='dm', url_name='dm', permission_classes=[IsAuthenticatedOr401, IsWorkspaceMember])
@@ -538,7 +818,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
         from task.services.read_only_tool_executor import ReadOnlyToolExecutor
         from task.services.dm_artifact_service import DMArtifactService
 
-        mcp_registry = MCPRegistry(user=request.user, workspace=workspace)
+        mcp_registry = MCPRegistry(user=request.user, workspace=workspace, require_context=True)
         try:
             mcp_registry.initialize_servers(user=request.user)
         except Exception:

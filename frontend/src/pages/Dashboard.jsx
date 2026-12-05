@@ -21,6 +21,12 @@ import { useVoiceRecognition } from '../hooks/useVoiceRecognition';
 import { workspaceServices } from '../services/workspaceServices';
 import { taskServices } from '../services/taskServices';
 import { canEditNote, canDeleteNote } from '../utils/notesPermissions';
+import {
+  getEffectiveRole,
+  getAllowedModules,
+  isModuleAllowed,
+  hasWorkspacePermission,
+} from '../utils/rbac';
 import { 
   LayoutGrid, 
   Table, 
@@ -48,6 +54,7 @@ import {
   FileCheck,
   Sparkles,
   User,
+  Users,
   Eye
 } from 'lucide-react';
 
@@ -111,12 +118,38 @@ export default function Dashboard() {
   });
 
   const activeWs = workspaces.find(w => w.id === activeWorkspaceId);
-  const activeWsRole = activeWs?.role || 'MEMBER';
+  const activeWsRole = getEffectiveRole(activeWs);
+  const allowedModules = getAllowedModules(activeWs);
   const isViewerRole = activeWsRole === 'VIEWER';
   const isOwnerOrAdmin = activeWsRole === 'OWNER' || activeWsRole === 'ADMIN';
+  const canCreateTasks = hasWorkspacePermission(activeWs, 'tasks.create');
+  const [accessDeniedNotice, setAccessDeniedNotice] = useState(null);
 
-  // URL search parameter deep-linking handler (?task_id=... & ?request_id=...)
+  const navigateToTab = (tabName) => {
+    if (!isModuleAllowed(activeWs, tabName)) {
+      setAccessDeniedNotice(
+        `Access Denied: Your role (${activeWsRole}) in "${activeWs?.name || 'this workspace'}" does not have permission to access ${tabName}.`
+      );
+      setActiveTab('Workspaces');
+      return;
+    }
+    setAccessDeniedNotice(null);
+    setActiveTab(tabName);
+  };
+
+  // Refresh permissions & guard active tab whenever active workspace or memberships change
   useEffect(() => {
+    if (!activeWs) return;
+    if (!isModuleAllowed(activeWs, activeTab)) {
+      setActiveTab('Workspaces');
+      setSettingsModalOpen(false);
+      setMembersModalOpen(false);
+    }
+  }, [activeWorkspaceId, activeWs?.role, activeWs?.allow_admin_member_management]);
+
+  // URL search parameter deep-linking handler (?task_id=... & ?request_id=... & ?tab=...)
+  useEffect(() => {
+    if (workspaces.length === 0 && activeWorkspaceId) return;
     try {
       const params = new URLSearchParams(window.location.search);
       const urlTaskId = params.get('task_id');
@@ -125,27 +158,31 @@ export default function Dashboard() {
 
       let consumed = false;
       if (urlTaskId) {
-        setActiveTab('Tasks');
+        navigateToTab('Tasks');
         setSelectedTaskId(urlTaskId);
         consumed = true;
       } else if (urlReqId) {
         setSelectedRequestId(urlReqId);
-        setActiveTab(isOwnerOrAdmin ? 'Review Center' : 'My Requests');
+        const preferredTab = isModuleAllowed(activeWs, 'Review Center')
+          ? 'Review Center'
+          : isModuleAllowed(activeWs, 'My Requests')
+          ? 'My Requests'
+          : 'Workspaces';
+        navigateToTab(preferredTab);
         consumed = true;
       } else if (urlTab) {
-        setActiveTab(urlTab);
+        navigateToTab(urlTab);
         consumed = true;
       }
 
       if (consumed) {
-        // Clean URL query parameters smoothly without reload
         const newUrl = window.location.pathname;
         window.history.replaceState({}, '', newUrl);
       }
     } catch (e) {
       console.error("Failed to parse URL search parameters:", e);
     }
-  }, [isOwnerOrAdmin]);
+  }, [activeWs?.id, activeWsRole]);
 
   const loadTasks = async (wsId, preferredTaskId = null) => {
     if (!wsId) return;
@@ -517,12 +554,10 @@ export default function Dashboard() {
   }, []);
 
   const handleCreateNote = () => {
-    if (activeWsRole === 'VIEWER') return;
+    if (activeWsRole === 'VIEWER' || activeWsRole === 'NONE') return;
 
-    const authorUsername = currentUser?.username || 'member_demo';
-    const authorName = currentUser?.first_name 
-      ? `${currentUser.first_name} ${currentUser.last_name || ''}`.trim() 
-      : authorUsername;
+    const authorUsername = currentUser?.username || currentUser?.user_id || '';
+    const authorName = currentUser?.name || currentUser?.surge_uid || authorUsername;
 
     const newNote = {
       id: `note-${Date.now()}`,
@@ -534,35 +569,35 @@ export default function Dashboard() {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       author: {
-        id: currentUser?.user_id || 'demo-user',
+        id: currentUser?.user_id || '',
+        surge_uid: currentUser?.surge_uid || '',
         username: authorUsername,
         displayName: authorName,
-        role: activeWsRole || 'MEMBER',
+        role: activeWsRole,
       }
     };
     const updated = [newNote, ...notes];
     saveNotes(updated);
     setActiveNoteId(newNote.id);
-    setActiveTab('Notes');
+    navigateToTab('Notes');
   };
 
   const handleUpdateNote = (updatedNote) => {
     const existingNote = notes.find(n => n.id === updatedNote.id);
     if (!existingNote || !canEditNote(existingNote, activeWsRole, currentUser)) return;
 
-    const editorUsername = currentUser?.username || 'member_demo';
-    const editorName = currentUser?.first_name 
-      ? `${currentUser.first_name} ${currentUser.last_name || ''}`.trim() 
-      : editorUsername;
+    const editorUsername = currentUser?.username || currentUser?.user_id || '';
+    const editorName = currentUser?.name || currentUser?.surge_uid || editorUsername;
 
     const updated = notes.map(n => n.id === updatedNote.id ? { 
       ...updatedNote, 
       updatedAt: new Date().toISOString(),
       lastEditedBy: {
-        id: currentUser?.user_id || 'demo-user',
+        id: currentUser?.user_id || '',
+        surge_uid: currentUser?.surge_uid || '',
         username: editorUsername,
         displayName: editorName,
-        role: activeWsRole || 'MEMBER'
+        role: activeWsRole
       }
     } : n);
     saveNotes(updated);
@@ -697,33 +732,36 @@ export default function Dashboard() {
             { name: 'Notes', icon: FileText },
             { name: 'Tasks', icon: ClipboardList },
             { name: 'My Requests', icon: Inbox },
-            ...(isOwnerOrAdmin ? [{ name: 'Review Center', icon: ShieldCheck }] : []),
+            { name: 'Review Center', icon: ShieldCheck },
             { name: 'DM Agent', icon: MessageSquare },
             { name: 'Shared Files', icon: FolderOpen },
-            { name: 'Settings', icon: Settings }
-          ].map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.name;
-            return (
-              <button
-                key={item.name}
-                onClick={() => {
-                  setActiveTab(item.name);
-                  setSidebarOpen(false);
-                }}
-                className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
-                style={{
-                  ...styles.navItem,
-                  background: isActive ? 'var(--bg-hover)' : 'transparent',
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  fontWeight: isActive ? '600' : '500',
-                }}
-              >
-                <Icon size={15} style={{ marginRight: '10px', opacity: isActive ? 1 : 0.7, transition: 'var(--transition-all)' }} />
-                {item.name}
-              </button>
-            );
-          })}
+            { name: 'Settings', icon: Settings },
+            { name: 'Members', icon: Users },
+          ]
+            .filter((item) => allowedModules.includes(item.name))
+            .map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.name;
+              return (
+                <button
+                  key={item.name}
+                  onClick={() => {
+                    navigateToTab(item.name);
+                    setSidebarOpen(false);
+                  }}
+                  className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
+                  style={{
+                    ...styles.navItem,
+                    background: isActive ? 'var(--bg-hover)' : 'transparent',
+                    color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    fontWeight: isActive ? '600' : '500',
+                  }}
+                >
+                  <Icon size={15} style={{ marginRight: '10px', opacity: isActive ? 1 : 0.7, transition: 'var(--transition-all)' }} />
+                  {item.name}
+                </button>
+              );
+            })}
         </nav>
 
         <div style={styles.sidebarFooter}>
@@ -807,9 +845,11 @@ export default function Dashboard() {
 
             <ThemeToggle />
 
-            {/* Profile Avatar with Account Switcher & Logout Dropdown */}
-            <AccountMenu 
-              onAccountSwitched={async (newUser) => {
+            {/* Profile Avatar with Surge UID, Active Role & Account Actions */}
+            <AccountMenu
+              activeWorkspace={activeWs}
+              onNavigateTab={navigateToTab}
+              onAccountSwitched={async () => {
                 try {
                   const wsRes = await workspaceServices.list();
                   setWorkspaces(wsRes.data);
@@ -831,6 +871,21 @@ export default function Dashboard() {
 
         {/* Dashboard Panels */}
         <main style={styles.contentBody}>
+          {accessDeniedNotice && (
+            <div style={{ ...styles.errorAlert, marginBottom: '16px', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <ShieldAlert size={15} style={{ marginRight: '8px', flexShrink: 0 }} />
+                <span>{accessDeniedNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessDeniedNotice(null)}
+                style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {activeTab === 'Workspaces' ? (
             <div style={styles.workspaceWrapper}>
               
@@ -937,23 +992,27 @@ export default function Dashboard() {
                                 Select Workspace
                               </button>
                             )}
-                            <button 
-                              onClick={() => {
-                                setSettingsWorkspace(ws);
-                                setSettingsModalOpen(true);
-                              }} 
-                              style={styles.iconBtn} 
-                              title="Workspace Settings & Context"
-                            >
-                              Settings
-                            </button>
-                            <button 
-                              onClick={() => handleOpenMembers(ws)} 
-                              style={styles.iconBtn} 
-                              title={isOwner ? "Manage Workspace Members" : "View Workspace Members"}
-                            >
-                              Members
-                            </button>
+                            {hasWorkspacePermission(ws, 'workspace.settings.view') && (
+                              <button 
+                                onClick={() => {
+                                  setSettingsWorkspace(ws);
+                                  setSettingsModalOpen(true);
+                                }} 
+                                style={styles.iconBtn} 
+                                title="Workspace Settings & Context"
+                              >
+                                Settings
+                              </button>
+                            )}
+                            {hasWorkspacePermission(ws, 'workspace.members.manage') && (
+                              <button 
+                                onClick={() => handleOpenMembers(ws)} 
+                                style={styles.iconBtn} 
+                                title="Manage Workspace Members & Roles"
+                              >
+                                Members
+                              </button>
+                            )}
                             {isOwner && !isEditing && (
                               <>
                                 <button onClick={() => handleStartEdit(ws)} style={styles.iconBtn} title="Rename Workspace">
@@ -1105,6 +1164,7 @@ export default function Dashboard() {
                           </div>
                         </div>
 
+                        {canCreateTasks ? (
                         <section style={styles.section}>
                           <div style={styles.sectionHeader}>
                             <Plus size={14} style={{ color: 'var(--text-muted)', marginRight: '8px' }} />
@@ -1129,9 +1189,7 @@ export default function Dashboard() {
                                 value={taskProblemStatement}
                                 onChange={(e) => setTaskProblemStatement(e.target.value)}
                                 placeholder={
-                                  isViewerRole
-                                    ? "🔒 You have read-only (VIEWER) access to this workspace. Task execution is disabled."
-                                    : isVoiceListening
+                                  isVoiceListening
                                     ? "🎙️ Listening... speak in your language (e.g. 'create note', 'book a lab')..."
                                     : "Describe the task to execute, or click Voice Input to speak in English, हिन्दी, বাংলা, or ଓଡ଼ିଆ..."
                                 }
@@ -1139,11 +1197,9 @@ export default function Dashboard() {
                                   ...styles.taskTextarea,
                                   border: isVoiceListening ? '1px solid var(--status-error, #ef4444)' : styles.taskTextarea.border,
                                   boxShadow: isVoiceListening ? '0 0 0 2px rgba(239, 68, 68, 0.2)' : 'none',
-                                  opacity: isViewerRole ? 0.6 : 1,
-                                  cursor: isViewerRole ? 'not-allowed' : 'text'
                                 }}
                                 rows={3}
-                                disabled={isViewerRole || executingTaskId !== null}
+                                disabled={executingTaskId !== null}
                               />
                             </div>
                             <div style={styles.taskFormActions}>
@@ -1156,7 +1212,7 @@ export default function Dashboard() {
                                   onLanguageChange={setVoiceLanguage}
                                   error={voiceError}
                                   isSupported={isVoiceSupported}
-                                  disabled={isViewerRole || executingTaskId !== null}
+                                  disabled={executingTaskId !== null}
                                 />
                                 <AudioResponsePlayer
                                   text={taskProblemStatement}
@@ -1170,17 +1226,24 @@ export default function Dashboard() {
                                 className="action-btn"
                                 style={{
                                   ...styles.actionBtn,
-                                  opacity: (isViewerRole || executingTaskId !== null || !taskProblemStatement.trim()) ? 0.5 : 1,
-                                  cursor: (isViewerRole || executingTaskId !== null || !taskProblemStatement.trim()) ? 'not-allowed' : 'pointer'
+                                  opacity: (executingTaskId !== null || !taskProblemStatement.trim()) ? 0.5 : 1,
+                                  cursor: (executingTaskId !== null || !taskProblemStatement.trim()) ? 'not-allowed' : 'pointer'
                                 }}
-                                disabled={isViewerRole || executingTaskId !== null || !taskProblemStatement.trim()}
-                                title={isViewerRole ? "Viewers cannot execute tasks" : ""}
+                                disabled={executingTaskId !== null || !taskProblemStatement.trim()}
                               >
                                 {executingTaskId ? 'Executing...' : 'Run Task'}
                               </button>
                             </div>
                           </form>
                         </section>
+                        ) : (
+                        <section style={styles.section}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                            <Eye size={15} style={{ flexShrink: 0 }} />
+                            <span>You have <strong>VIEWER</strong> (read-only) access in this workspace. Task creation and execution are disabled.</span>
+                          </div>
+                        </section>
+                        )}
 
                         <section style={{ ...styles.section, marginTop: '20px', flex: 1, display: 'flex', flexDirection: 'column' }}>
                           <div style={styles.sectionHeader}>
@@ -2004,7 +2067,7 @@ export default function Dashboard() {
 
                             <div style={{ marginTop: 'auto', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                               <div style={{ padding: '10px 12px', background: 'rgba(255, 255, 255, 0.03)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-light)', fontSize: '11px', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
-                                💡 <strong>Hackathon Demo Evaluation:</strong> Switch to the <strong>Admin User</strong> profile using the top-bar Role Switcher to authorize and resume execution of this task.
+                                <strong>Approval Required:</strong> A workspace <strong>Admin</strong> or <strong>Owner</strong> must review and authorize this action before Odin can resume execution.
                               </div>
                             </div>
                           </div>
@@ -2125,7 +2188,7 @@ export default function Dashboard() {
                 );
               })()}
             </div>
-          ) : activeTab === 'My Requests' ? (
+          ) : activeTab === 'My Requests' && isModuleAllowed(activeWs, 'My Requests') ? (
             !activeWorkspaceId ? (
               <div style={styles.emptyTabPanel}>
                 <Inbox size={36} strokeWidth={1.25} style={{ color: 'var(--text-muted)', marginBottom: '16px' }} />
@@ -2139,7 +2202,7 @@ export default function Dashboard() {
                 initialRequestId={selectedRequestId} 
               />
             )
-          ) : activeTab === 'Review Center' ? (
+          ) : activeTab === 'Review Center' && isModuleAllowed(activeWs, 'Review Center') ? (
             !activeWorkspaceId ? (
               <div style={styles.emptyTabPanel}>
                 <ShieldCheck size={36} strokeWidth={1.25} style={{ color: 'var(--text-muted)', marginBottom: '16px' }} />
@@ -2153,13 +2216,28 @@ export default function Dashboard() {
                 initialRequestId={selectedRequestId} 
               />
             )
-          ) : activeTab === 'Settings' ? (
+          ) : activeTab === 'Settings' && isModuleAllowed(activeWs, 'Settings') ? (
             <SettingsTab 
               activeWorkspaceId={activeWorkspaceId} 
               userRole={activeWsRole} 
               isOwnerOrAdmin={isOwnerOrAdmin} 
               onWorkspaceUpdated={fetchWorkspaces} 
             />
+          ) : activeTab === 'Members' && isModuleAllowed(activeWs, 'Members') ? (
+            !activeWorkspaceId ? (
+              <div style={styles.emptyTabPanel}>
+                <Users size={36} strokeWidth={1.25} style={{ color: 'var(--text-muted)', marginBottom: '16px' }} />
+                <h3 style={styles.emptyPanelTitle}>No Workspace Selected</h3>
+                <p style={styles.emptyPanelText}>Please select an active workspace first to manage members and roles.</p>
+              </div>
+            ) : (
+              <WorkspaceMembersModal
+                workspace={activeWs}
+                isOpen={true}
+                inline={true}
+                onWorkspaceUpdated={fetchWorkspaces}
+              />
+            )
           ) : activeTab === 'Spreadsheets' ? (
             !activeWorkspaceId ? (
               <div style={styles.emptyTabPanel}>

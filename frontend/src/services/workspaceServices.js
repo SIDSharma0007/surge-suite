@@ -54,10 +54,24 @@ export const workspaceServices = {
   },
 
   /**
-   * List all other registered users (for membership allocation).
+   * Resolve a registered user's public profile by their exact Surge UID.
    */
-  listAllUsers() {
-    return api.get('/workspaces/users/');
+  resolveUid(uid) {
+    return api.get(`/workspaces/resolve-uid/?uid=${encodeURIComponent(uid)}`);
+  },
+
+  /**
+   * Transfer workspace ownership to an existing active member (owner only).
+   */
+  transferOwnership(id, data) {
+    return api.post(`/workspaces/${id}/transfer-ownership/`, data);
+  },
+
+  /**
+   * List workspace governance & membership audit logs (owner & admin).
+   */
+  listAuditLogs(id) {
+    return api.get(`/workspaces/${id}/audit-logs/`);
   },
 
   /**
