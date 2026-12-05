@@ -1,0 +1,822 @@
+/* Surge Suite — Initial Welcome Screen */
+
+.welcome-page {
+  --welcome-bolt-color: #27272a;
+  --welcome-bolt-resting: 0.28;
+  --welcome-bolt-strike-peak: 0.42;
+  --welcome-bolt-charge: 0.48;
+  --welcome-bolt-afterglow-peak: 0.26;
+  --welcome-flash-base-peak: 0.52;
+  --welcome-flash-first-ratio: 0.34;
+  --welcome-flash-bg: radial-gradient(
+    ellipse 135% 118% at 50% 34%,
+    rgba(226, 241, 255, 0.96) 0%,
+    rgba(192, 220, 254, 0.9) 52%,
+    rgba(166, 204, 248, 0.86) 100%
+  );
+  --welcome-flash-shadow: inset 0 0 150px rgba(176, 212, 255, 0.65);
+
+  /* Light-mode atmospheric ambient illumination & film grain */
+  --welcome-ambient-bg: radial-gradient(
+    ellipse 46% 56% at 50% 48%,
+    rgba(198, 212, 232, 0.16) 0%,
+    rgba(216, 225, 238, 0.07) 44%,
+    rgba(243, 243, 243, 0) 76%
+  );
+  --welcome-ambient-pulse-bg: radial-gradient(
+    ellipse 52% 62% at 50% 48%,
+    rgba(196, 218, 246, 0.46) 0%,
+    rgba(214, 230, 250, 0.24) 48%,
+    rgba(240, 246, 255, 0) 78%
+  );
+  --welcome-grain-opacity: 0.024;
+  --welcome-btn-hover-ring: rgba(17, 17, 17, 0.16);
+  --welcome-btn-inner-highlight: rgba(255, 255, 255, 0.16);
+  --welcome-discharge-halo-color: rgba(168, 204, 246, 0.9);
+  --welcome-discharge-flash-bg: radial-gradient(
+    ellipse 130% 115% at 50% 46%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(226, 239, 255, 0.94) 52%,
+    rgba(196, 219, 248, 0.88) 100%
+  );
+
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  padding: var(--space-5);
+  overflow: hidden;
+  isolation: isolate;
+  transition: background var(--dur-normal) var(--ease-apple), color var(--dur-normal) var(--ease-apple);
+}
+
+.theme-dark .welcome-page {
+  --welcome-bolt-color: var(--text-primary);
+  --welcome-bolt-resting: 0.13;
+  --welcome-bolt-strike-peak: 0.24;
+  --welcome-bolt-charge: 0.34;
+  --welcome-bolt-afterglow-peak: 0.24;
+  --welcome-flash-base-peak: 0.42;
+  --welcome-flash-first-ratio: 0.28;
+  --welcome-flash-bg: radial-gradient(
+    ellipse 140% 120% at 50% 32%,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(240, 247, 255, 0.9) 55%,
+    rgba(222, 234, 252, 0.78) 100%
+  );
+  --welcome-flash-shadow: inset 0 0 140px rgba(255, 255, 255, 0.34);
+
+  /* Dark-mode atmospheric ambient illumination & film grain */
+  --welcome-ambient-bg: radial-gradient(
+    ellipse 44% 56% at 50% 48%,
+    rgba(226, 234, 246, 0.055) 0%,
+    rgba(210, 220, 234, 0.022) 45%,
+    rgba(9, 9, 11, 0) 76%
+  );
+  --welcome-ambient-pulse-bg: radial-gradient(
+    ellipse 52% 64% at 50% 48%,
+    rgba(236, 243, 252, 0.22) 0%,
+    rgba(218, 228, 242, 0.1) 46%,
+    rgba(9, 9, 11, 0) 78%
+  );
+  --welcome-grain-opacity: 0.032;
+  --welcome-btn-hover-ring: rgba(244, 244, 245, 0.22);
+  --welcome-btn-inner-highlight: rgba(255, 255, 255, 0.6);
+  --welcome-discharge-halo-color: rgba(236, 244, 255, 0.85);
+  --welcome-discharge-flash-bg: radial-gradient(
+    ellipse 135% 120% at 50% 46%,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(244, 248, 255, 0.92) 52%,
+    rgba(226, 236, 250, 0.82) 100%
+  );
+}
+
+.theme-light .welcome-page {
+  --welcome-bolt-color: #27272a;
+  --welcome-bolt-resting: 0.28;
+  --welcome-bolt-strike-peak: 0.42;
+  --welcome-bolt-charge: 0.48;
+  --welcome-bolt-afterglow-peak: 0.26;
+  --welcome-flash-base-peak: 0.52;
+  --welcome-flash-first-ratio: 0.34;
+  --welcome-flash-bg: radial-gradient(
+    ellipse 135% 118% at 50% 34%,
+    rgba(226, 241, 255, 0.96) 0%,
+    rgba(192, 220, 254, 0.9) 52%,
+    rgba(166, 204, 248, 0.86) 100%
+  );
+  --welcome-flash-shadow: inset 0 0 150px rgba(176, 212, 255, 0.65);
+
+  --welcome-ambient-bg: radial-gradient(
+    ellipse 46% 56% at 50% 48%,
+    rgba(198, 212, 232, 0.16) 0%,
+    rgba(216, 225, 238, 0.07) 44%,
+    rgba(243, 243, 243, 0) 76%
+  );
+  --welcome-ambient-pulse-bg: radial-gradient(
+    ellipse 52% 62% at 50% 48%,
+    rgba(196, 218, 246, 0.46) 0%,
+    rgba(214, 230, 250, 0.24) 48%,
+    rgba(240, 246, 255, 0) 78%
+  );
+  --welcome-grain-opacity: 0.024;
+  --welcome-btn-hover-ring: rgba(17, 17, 17, 0.16);
+  --welcome-btn-inner-highlight: rgba(255, 255, 255, 0.16);
+  --welcome-discharge-halo-color: rgba(168, 204, 246, 0.9);
+  --welcome-discharge-flash-bg: radial-gradient(
+    ellipse 130% 115% at 50% 46%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(226, 239, 255, 0.94) 52%,
+    rgba(196, 219, 248, 0.88) 100%
+  );
+}
+
+/* 1. Atmospheric Ambient Illumination Layer */
+.welcome-ambient-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.welcome-ambient-glow,
+.welcome-ambient-pulse {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+}
+
+.welcome-ambient-glow {
+  background: var(--welcome-ambient-bg);
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 900ms var(--ease-apple),
+    transform 450ms var(--ease-apple);
+}
+
+.welcome-page.is-bolt-revealed .welcome-ambient-glow {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.welcome-page.is-tx-activating .welcome-ambient-glow {
+  opacity: 1.4;
+  transform: scale(1.06);
+}
+
+.welcome-page.is-tx-discharging .welcome-ambient-glow {
+  opacity: 2;
+  transform: scale(1.18);
+}
+
+.welcome-ambient-pulse {
+  background: var(--welcome-ambient-pulse-bg);
+  opacity: 0;
+  transform: scale(0.94);
+  will-change: opacity, transform;
+  animation: welcomeAmbientPulse var(--flash-total-duration, 900ms) linear forwards;
+}
+
+/* 2. Subtle Static Film Grain Texture (lightweight tiled inline SVG noise, zero JS overhead) */
+.welcome-film-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  opacity: var(--welcome-grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 160px 160px;
+}
+
+/* Full-Viewport Stationary Lightning Background */
+.welcome-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+/* Phase 1: Bolt occupies exact final size & position, initially invisible */
+.welcome-bolt-svg {
+  position: relative;
+  height: clamp(440px, 84dvh, 920px);
+  width: auto;
+  max-width: 88vw;
+  color: var(--welcome-bolt-color);
+  display: block;
+  overflow: visible;
+  clip-path: inset(0 0 100% 0);
+  will-change: clip-path;
+}
+
+.welcome-bolt-base {
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity 120ms var(--ease-apple);
+}
+
+/* Light-mode-only subtle cool-white aura around the bolt during Flash 2 */
+.welcome-bolt-glow {
+  position: absolute;
+  height: clamp(440px, 84dvh, 920px);
+  width: auto;
+  max-width: 88vw;
+  color: rgba(155, 204, 255, 0.82);
+  display: block;
+  overflow: visible;
+  filter: blur(22px);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  animation: welcomeBoltGlowFlash2 var(--flash-duration, 560ms) linear forwards;
+}
+
+.theme-dark .welcome-bolt-glow {
+  display: none;
+}
+
+/* Phase 2: Progressive top-to-bottom electrical reveal (~1.35s, exact final size & position) */
+.welcome-page.is-bolt-revealed .welcome-bolt-svg {
+  animation: welcomeBoltStrikeReveal 1350ms cubic-bezier(0.3, 0.06, 0.22, 1) forwards;
+}
+
+.welcome-page.is-bolt-revealed .welcome-bolt-base {
+  animation: welcomeBoltStrikeSettle 1350ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+/* 4. Residual Lightning Afterglow on the Bolt (independent layer so solid + dot-matrix glow cleanly) */
+.welcome-bolt-afterglow {
+  opacity: 0;
+  will-change: opacity;
+  animation: welcomeBoltAfterglow var(--flash-total-duration, 900ms) linear forwards;
+}
+
+/* Prevent one-shot reveal keyframes from re-firing across any entry transition stage */
+.welcome-page.is-transitioning .welcome-bolt-svg {
+  animation: none;
+  clip-path: inset(0 0 0% 0);
+}
+
+/* Cinematic Entry Phase 1: Brief Bolt Illumination Intensification */
+.welcome-page.is-tx-activating .welcome-bolt-base {
+  animation: none;
+  opacity: var(--welcome-bolt-charge);
+}
+
+/* Cinematic Entry Phase 2 & 3: Dedicated Electrical Discharge -> Peak Handoff */
+.welcome-page.is-tx-discharging .welcome-bolt-base,
+.welcome-page.is-tx-expanding .welcome-bolt-base,
+.welcome-page.is-tx-peak .welcome-bolt-base {
+  animation: none;
+  opacity: 0.78;
+  transition: opacity 90ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.welcome-discharge-halo {
+  position: absolute;
+  height: clamp(440px, 84dvh, 920px);
+  width: auto;
+  max-width: 88vw;
+  color: var(--welcome-discharge-halo-color);
+  display: block;
+  overflow: visible;
+  filter: blur(26px);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity, transform;
+  animation: welcomeDischargeHalo 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.welcome-discharge-solid {
+  opacity: 0;
+  animation: welcomeDischargeSolid 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.welcome-discharge-dots {
+  opacity: 1;
+  clip-path: inset(0 0 100% 0);
+  animation: welcomeDischargeDots 210ms cubic-bezier(0.2, 0.85, 0.28, 1) forwards;
+}
+
+.welcome-discharge-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  user-select: none;
+  background: var(--welcome-discharge-flash-bg);
+  opacity: 0;
+  will-change: opacity;
+  animation: welcomeDischargeFlash 220ms linear forwards;
+}
+
+/* Full-Viewport Double-Flash Lightning Illumination Overlay */
+.welcome-flash-overlay {
+  --flash-peak: calc(var(--welcome-flash-base-peak) * var(--flash-intensity, 1));
+
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  user-select: none;
+  background: var(--welcome-flash-bg);
+  box-shadow: var(--welcome-flash-shadow);
+  opacity: 0;
+  will-change: opacity;
+}
+
+.welcome-flash-double {
+  animation: welcomeDoubleFlash var(--flash-duration, 560ms) linear forwards;
+}
+
+/* Discreet Top-Right Controls (Sound Toggle + Theme Toggle) */
+.welcome-controls {
+  position: absolute;
+  top: var(--space-5);
+  right: var(--space-5);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  opacity: 0;
+  transition: opacity 520ms var(--ease-apple);
+}
+
+.welcome-page.is-content-visible .welcome-controls {
+  opacity: 0.72;
+}
+
+.welcome-page.is-content-visible .welcome-controls:hover,
+.welcome-page.is-content-visible .welcome-controls:focus-within {
+  opacity: 1;
+}
+
+.welcome-sound-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-inner-shadow);
+  color: var(--text-secondary);
+  transition: var(--transition-all);
+}
+
+.welcome-sound-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-medium);
+}
+
+.welcome-sound-btn.is-active {
+  color: var(--text-primary);
+}
+
+/* Optical Vertical Balance Spacers */
+.welcome-spacer-top {
+  flex: 1 1 0;
+  min-height: var(--space-7);
+}
+
+.welcome-spacer-bottom {
+  flex: 1 1 0;
+  min-height: var(--space-6);
+}
+
+/* Foreground Hero Typography — Hidden in Phases 1 & 2, revealed in Phase 3 */
+.welcome-hero {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  width: 100%;
+  max-width: 640px;
+  padding: 0 var(--space-4);
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 560ms var(--ease-apple),
+    transform 560ms var(--ease-apple),
+    filter 320ms var(--ease-apple);
+}
+
+.welcome-page.is-content-visible .welcome-hero {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 3. Small Uppercase Brand Identifier */
+.welcome-brand-id {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  opacity: 0.68;
+  margin-bottom: var(--space-4);
+  text-align: center;
+}
+
+.welcome-title {
+  font-family: var(--font-sans);
+  font-size: clamp(2rem, 4.6vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  color: var(--text-primary);
+  margin-bottom: var(--space-4);
+}
+
+.welcome-subtitle {
+  font-family: var(--font-sans);
+  font-size: clamp(0.95rem, 1.45vw, 1.125rem);
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+}
+
+/* Bottom Primary Entry Action — Cohesive Phase 3 Entrance */
+.welcome-action-dock {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding-bottom: clamp(20px, 5.5vh, 56px);
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 560ms var(--ease-apple),
+    transform 560ms var(--ease-apple),
+    filter 320ms var(--ease-apple);
+}
+
+.welcome-page.is-content-visible .welcome-action-dock {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Cinematic Entry Phase 3: Foreground Dissolves into Expanding Illumination */
+.welcome-page.is-tx-expanding .welcome-hero,
+.welcome-page.is-tx-expanding .welcome-action-dock,
+.welcome-page.is-tx-expanding .welcome-controls,
+.welcome-page.is-tx-peak .welcome-hero,
+.welcome-page.is-tx-peak .welcome-action-dock,
+.welcome-page.is-tx-peak .welcome-controls {
+  opacity: 0;
+  filter: blur(3px);
+  transform: scale(1.015);
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 6. Monochromatic Primary Button with Refined Micro-interactions */
+.welcome-enter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 214px;
+  padding: 13px 34px;
+  border-radius: var(--radius-md);
+  background: var(--text-primary);
+  border: 1px solid var(--text-primary);
+  color: var(--bg-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform 220ms var(--ease-apple),
+    opacity 220ms var(--ease-apple),
+    box-shadow 260ms var(--ease-apple),
+    letter-spacing 260ms var(--ease-apple);
+}
+
+.welcome-enter-btn:hover:not(:disabled) {
+  opacity: 0.92;
+  transform: translateY(-1.5px);
+  letter-spacing: -0.004em;
+  box-shadow:
+    0 0 0 3px var(--welcome-btn-hover-ring),
+    inset 0 1px 0 var(--welcome-btn-inner-highlight),
+    var(--shadow-md);
+}
+
+.welcome-enter-btn:active:not(:disabled),
+.welcome-enter-btn.is-activating {
+  opacity: 0.86;
+  transform: translateY(0.5px) scale(0.97);
+  box-shadow:
+    0 0 0 1px var(--welcome-btn-hover-ring),
+    var(--shadow-sm);
+  transition:
+    transform 100ms cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 100ms ease,
+    box-shadow 100ms ease;
+}
+
+.welcome-enter-btn:disabled {
+  cursor: default;
+}
+
+.welcome-enter-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg-app-solid), 0 0 0 4px var(--text-primary) !important;
+}
+
+/* Lightning Reveal Keyframes (~1.35s top-to-bottom progressive reveal) */
+@keyframes welcomeBoltStrikeReveal {
+  0% {
+    clip-path: inset(0 0 97% 0);
+  }
+  100% {
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
+@keyframes welcomeBoltStrikeSettle {
+  0% {
+    opacity: var(--welcome-bolt-strike-peak);
+  }
+  72% {
+    opacity: var(--welcome-bolt-strike-peak);
+  }
+  100% {
+    opacity: var(--welcome-bolt-resting);
+  }
+}
+
+/* Double-Flash Lightning Keyframes:
+   Flash 1 (~55ms weak flicker) -> ~130ms pause -> Flash 2 (~375ms intense burst + decay) */
+@keyframes welcomeDoubleFlash {
+  0% {
+    opacity: 0;
+  }
+  2.5% {
+    opacity: calc(var(--flash-peak) * var(--welcome-flash-first-ratio, 0.28));
+  }
+  7% {
+    opacity: calc(var(--flash-peak) * var(--welcome-flash-first-ratio, 0.28) * 0.78);
+  }
+  10% {
+    opacity: 0;
+  }
+  33% {
+    opacity: 0;
+  }
+  36.5% {
+    opacity: var(--flash-peak);
+  }
+  44% {
+    opacity: calc(var(--flash-peak) * 0.92);
+  }
+  57% {
+    opacity: calc(var(--flash-peak) * 0.48);
+  }
+  75% {
+    opacity: calc(var(--flash-peak) * 0.16);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Residual Bolt Afterglow Keyframes (spans flash + 270-390ms afterglow decay) */
+@keyframes welcomeBoltAfterglow {
+  0%, 20% {
+    opacity: 0;
+  }
+  24% {
+    opacity: calc(var(--welcome-bolt-afterglow-peak) * var(--afterglow-intensity, 1));
+  }
+  44% {
+    opacity: calc(var(--welcome-bolt-afterglow-peak) * 0.62 * var(--afterglow-intensity, 1));
+  }
+  65% {
+    opacity: calc(var(--welcome-bolt-afterglow-peak) * 0.34 * var(--afterglow-intensity, 1));
+  }
+  84% {
+    opacity: calc(var(--welcome-bolt-afterglow-peak) * 0.12 * var(--afterglow-intensity, 1));
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Ambient Background Expansion During Stronger Flash 2 + Afterglow */
+@keyframes welcomeAmbientPulse {
+  0%, 20% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  24% {
+    opacity: calc(0.95 * var(--flash-intensity, 1));
+    transform: scale(1.16);
+  }
+  46% {
+    opacity: calc(0.55 * var(--flash-intensity, 1));
+    transform: scale(1.22);
+  }
+  74% {
+    opacity: calc(0.18 * var(--flash-intensity, 1));
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+/* Light-mode-only subtle cool-white glow around the bolt synced strictly to Flash 2 */
+@keyframes welcomeBoltGlowFlash2 {
+  0%, 33% {
+    opacity: 0;
+  }
+  36.5% {
+    opacity: calc(0.7 * var(--flash-intensity, 1));
+  }
+  44% {
+    opacity: calc(0.62 * var(--flash-intensity, 1));
+  }
+  57% {
+    opacity: calc(0.32 * var(--flash-intensity, 1));
+  }
+  75% {
+    opacity: calc(0.1 * var(--flash-intensity, 1));
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Cinematic Entry Phase 2 Discharge Keyframes */
+@keyframes welcomeDischargeHalo {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.96);
+  }
+  55% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes welcomeDischargeSolid {
+  0% {
+    opacity: 0.35;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes welcomeDischargeDots {
+  0% {
+    clip-path: inset(0 0 100% 0);
+  }
+  100% {
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
+@keyframes welcomeDischargeFlash {
+  0% {
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.58;
+  }
+  55% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0.72;
+  }
+}
+
+/* Responsive adjustments */
+@media (max-width: 640px) {
+  .welcome-page {
+    padding: var(--space-4);
+  }
+
+  .welcome-controls {
+    top: var(--space-4);
+    right: var(--space-4);
+  }
+
+  .welcome-bolt-svg,
+  .welcome-bolt-glow,
+  .welcome-discharge-halo {
+    height: clamp(380px, 76dvh, 680px);
+    max-width: 92vw;
+  }
+
+  .welcome-brand-id {
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    margin-bottom: var(--space-3);
+  }
+
+  .welcome-title {
+    margin-bottom: var(--space-3);
+  }
+
+  .welcome-action-dock {
+    padding-bottom: clamp(16px, 4.5vh, 36px);
+  }
+
+  .welcome-enter-btn {
+    width: 100%;
+    max-width: 280px;
+  }
+}
+
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  .welcome-bolt-svg,
+  .welcome-page.is-bolt-revealed .welcome-bolt-svg {
+    animation: none;
+    clip-path: inset(0 0 0% 0);
+  }
+
+  .welcome-bolt-base,
+  .welcome-page.is-bolt-revealed .welcome-bolt-base {
+    animation: none;
+    opacity: var(--welcome-bolt-resting);
+  }
+
+  .welcome-ambient-glow {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .welcome-hero,
+  .welcome-action-dock,
+  .welcome-page.is-content-visible .welcome-hero,
+  .welcome-page.is-content-visible .welcome-action-dock {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .welcome-controls,
+  .welcome-page.is-content-visible .welcome-controls {
+    opacity: 0.72;
+    transition: none;
+  }
+
+  .welcome-flash-overlay,
+  .welcome-bolt-glow,
+  .welcome-bolt-afterglow,
+  .welcome-ambient-pulse,
+  .welcome-discharge-halo,
+  .welcome-discharge-flash {
+    display: none;
+  }
+
+  .welcome-enter-btn,
+  .welcome-enter-btn:hover,
+  .welcome-enter-btn:active {
+    transform: none;
+    transition: opacity var(--dur-fast) linear, box-shadow var(--dur-fast) linear;
+  }
+}

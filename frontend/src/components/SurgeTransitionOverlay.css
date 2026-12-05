@@ -1,0 +1,264 @@
+/* Surge Suite — App-Shell Cinematic Entry Transition Overlay */
+
+.surge-tx-overlay {
+  --tx-veil-bg: radial-gradient(
+    ellipse 120% 110% at 50% 48%,
+    #ffffff 0%,
+    #f6f8fb 58%,
+    #eef2f7 100%
+  );
+  --tx-bloom-bg: radial-gradient(
+    ellipse 52% 64% at 50% 50%,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(248, 251, 255, 0.96) 28%,
+    rgba(235, 241, 249, 0.72) 56%,
+    rgba(226, 234, 244, 0) 82%
+  );
+  --tx-bolt-core-color: #ffffff;
+  --tx-bolt-halo-color: rgba(242, 247, 255, 0.95);
+
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: auto;
+  isolation: isolate;
+}
+
+.theme-light .surge-tx-overlay {
+  --tx-veil-bg: radial-gradient(
+    ellipse 120% 110% at 50% 48%,
+    #ffffff 0%,
+    #f4f7fb 58%,
+    #e8eff7 100%
+  );
+  --tx-bloom-bg: radial-gradient(
+    ellipse 52% 64% at 50% 50%,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(244, 249, 255, 0.96) 30%,
+    rgba(224, 236, 250, 0.76) 58%,
+    rgba(216, 230, 246, 0) 84%
+  );
+  --tx-bolt-core-color: #18181b;
+  --tx-bolt-halo-color: rgba(210, 228, 248, 0.92);
+}
+
+/* Restore interaction immediately as facial recognition reveals */
+.surge-tx-stage-revealing,
+.surge-tx-stage-reduced-reveal {
+  pointer-events: none;
+}
+
+/* Expanding illumination originating from the bolt */
+.surge-tx-bloom {
+  position: absolute;
+  width: 145vmax;
+  height: 145vmax;
+  background: var(--tx-bloom-bg);
+  opacity: 0;
+  transform: scale(0.14);
+  will-change: transform, opacity;
+}
+
+.surge-tx-stage-expanding .surge-tx-bloom {
+  animation: surgeTxBloomExpand 360ms cubic-bezier(0.18, 0.88, 0.28, 1) forwards;
+}
+
+.surge-tx-stage-peak .surge-tx-bloom {
+  opacity: 1;
+  transform: scale(1.65);
+}
+
+.surge-tx-stage-revealing .surge-tx-bloom {
+  animation: surgeTxBloomRecede 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Centered lightning bolt origin flaring at peak brightness */
+.surge-tx-bolt-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.surge-tx-bolt-halo,
+.surge-tx-bolt-core {
+  position: absolute;
+  height: clamp(440px, 84dvh, 920px);
+  width: auto;
+  max-width: 88vw;
+  display: block;
+  overflow: visible;
+  will-change: opacity, transform;
+}
+
+.surge-tx-bolt-halo {
+  color: var(--tx-bolt-halo-color);
+  filter: blur(28px);
+  animation: surgeTxBoltHalo 360ms cubic-bezier(0.18, 0.88, 0.28, 1) forwards;
+}
+
+.surge-tx-bolt-core {
+  color: var(--tx-bolt-core-color);
+  animation: surgeTxBoltCore 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.surge-tx-stage-peak .surge-tx-bolt-halo,
+.surge-tx-stage-peak .surge-tx-bolt-core {
+  opacity: 0;
+}
+
+/* Full-viewport luminous veil bridging peak -> reveal across route change */
+.surge-tx-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--tx-veil-bg);
+  opacity: 0;
+  will-change: opacity;
+}
+
+.surge-tx-stage-expanding .surge-tx-veil {
+  animation: surgeTxVeilRise 360ms cubic-bezier(0.45, 0, 0.2, 1) forwards;
+}
+
+.surge-tx-stage-peak .surge-tx-veil {
+  opacity: 1;
+}
+
+.surge-tx-stage-revealing .surge-tx-veil {
+  animation: surgeTxVeilRecede 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Abbreviated reduced-motion veil */
+.surge-tx-stage-reduced-enter .surge-tx-bloom,
+.surge-tx-stage-reduced-reveal .surge-tx-bloom {
+  display: none;
+}
+
+.surge-tx-stage-reduced-enter .surge-tx-veil {
+  background: var(--bg-app-solid);
+  animation: surgeTxReducedIn 130ms linear forwards;
+}
+
+.surge-tx-stage-reduced-reveal .surge-tx-veil {
+  background: var(--bg-app-solid);
+  animation: surgeTxReducedOut 130ms linear forwards;
+}
+
+/* Keyframes */
+@keyframes surgeTxBloomExpand {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.14);
+  }
+  38% {
+    opacity: 0.96;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes surgeTxBloomRecede {
+  0% {
+    opacity: 0.95;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes surgeTxBoltHalo {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@keyframes surgeTxBoltCore {
+  0% {
+    opacity: 0.92;
+  }
+  28% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.32;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes surgeTxVeilRise {
+  0% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.28;
+  }
+  78% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes surgeTxVeilRecede {
+  0% {
+    opacity: 1;
+  }
+  18% {
+    opacity: 0.88;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes surgeTxReducedIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.88;
+  }
+}
+
+@keyframes surgeTxReducedOut {
+  from {
+    opacity: 0.88;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .surge-tx-bolt-halo,
+  .surge-tx-bolt-core {
+    height: clamp(380px, 76dvh, 680px);
+    max-width: 92vw;
+  }
+}

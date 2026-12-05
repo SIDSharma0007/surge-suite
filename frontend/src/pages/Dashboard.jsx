@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
+import SurgeLogo from '../components/SurgeLogo';
 import Notes from './Notes.jsx';
 import SettingsTab from '../components/SettingsTab';
 import DMAgentTab from '../components/DMAgentTab';
@@ -684,7 +685,7 @@ export default function Dashboard() {
       }}>
         <div style={styles.sidebarHeader}>
           <div style={styles.logoBox}>
-            <LayoutGrid size={16} style={{ color: 'var(--text-primary)' }} />
+            <SurgeLogo size={24} />
             <span style={styles.logoText}>Surge Suite</span>
           </div>
         </div>

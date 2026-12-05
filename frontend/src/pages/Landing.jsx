@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import CameraCapture from '../components/CameraCapture';
 import FaceAuthentication from '../components/FaceAuthentication';
 import ThemeToggle from '../components/ThemeToggle';
+import SurgeLogo from '../components/SurgeLogo';
 import { WifiOff, AlertCircle } from 'lucide-react';
 
 function Landing() {
@@ -107,7 +108,10 @@ function Landing() {
 
       <div style={styles.contentWrap}>
         <header style={styles.header}>
-          <h1 style={styles.headerTitle}>Surge Suite</h1>
+          <div style={styles.brandRow}>
+            <SurgeLogo size={30} />
+            <h1 style={styles.headerTitle}>Surge Suite</h1>
+          </div>
           <p style={styles.subtitle}>Secure facial authentication gateway</p>
         </header>
 
@@ -201,12 +205,19 @@ const styles = {
     textAlign: 'center',
     marginBottom: 'var(--space-5)',
   },
+  brandRow: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '8px',
+    marginBottom: 'var(--space-1)',
+  },
   headerTitle: {
     fontSize: 'var(--text-2xl)',
     fontWeight: '800',
     color: 'var(--text-primary)',
     letterSpacing: '-1.2px',
-    marginBottom: 'var(--space-1)',
+    margin: 0,
   },
   subtitle: {
     fontSize: 'var(--text-sm)',
