@@ -189,7 +189,13 @@ CSRF_TRUSTED_ORIGINS = config(
 
 # AI Provider Settings
 LLM_REQUEST_TIMEOUT = config("LLM_REQUEST_TIMEOUT", default=90, cast=int)
+MODEL_DISCOVERY_TIMEOUT = config("MODEL_DISCOVERY_TIMEOUT", default=15, cast=int)
+MODEL_DISCOVERY_CACHE_TTL = config("MODEL_DISCOVERY_CACHE_TTL", default=900, cast=int)
+GEMINI_BASE_URL = config("GEMINI_BASE_URL", default="https://generativelanguage.googleapis.com/v1beta")
+OPENROUTER_BASE_URL = config("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
 NVIDIA_NIM_BASE_URL = config("NVIDIA_NIM_BASE_URL", default="https://integrate.api.nvidia.com/v1")
-NVIDIA_NIM_DEFAULT_MODEL = config("NVIDIA_NIM_DEFAULT_MODEL", default="meta/llama-3.2-11b-vision-instruct")
+NVIDIA_NIM_DEFAULT_MODEL = config("NVIDIA_NIM_DEFAULT_MODEL", default="")
 GROQ_BASE_URL = config("GROQ_BASE_URL", default="https://api.groq.com/openai/v1")
-GROQ_DEFAULT_MODEL = config("GROQ_DEFAULT_MODEL", default="llama-3.3-70b-versatile")
+GROQ_DEFAULT_MODEL = config("GROQ_DEFAULT_MODEL", default="")
+OPENAI_BASE_URL = config("OPENAI_BASE_URL", default="https://api.openai.com/v1")
+ANTHROPIC_BASE_URL = config("ANTHROPIC_BASE_URL", default="https://api.anthropic.com/v1")

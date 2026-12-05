@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { workspaceServices } from '../services/workspaceServices';
+import { getProviderDisplayName } from '../utils/modelDiscovery';
 import { Send, Trash2, AlertCircle, Bot, User, Loader2, Download, Database, Server, ShieldCheck } from 'lucide-react';
 import MarkdownRenderer from './MarkdownRenderer';
 
@@ -123,18 +124,6 @@ export default function DMAgentTab({ activeWorkspaceId, workspaces }) {
       e.preventDefault();
       handleSend();
     }
-  };
-
-  const getProviderDisplayName = (provider) => {
-    const names = {
-      simulated: "Simulated",
-      gemini: "Google AI Studio / Gemini",
-      groq: "Groq",
-      nvidia_nim: "NVIDIA NIM",
-      openclaw: "OpenClaw",
-      opencode: "OpenCode"
-    };
-    return names[provider] || provider;
   };
 
   return (

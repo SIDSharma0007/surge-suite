@@ -432,6 +432,7 @@ class CapabilityRegistry:
         clean_env = os.environ.copy()
         keys_to_clear = [
             'SECRET_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'NVIDIA_API_KEY',
+            'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
             'PROVIDER_CREDENTIAL_ENCRYPTION_KEY', 'DB_PASSWORD'
         ]
         for key in keys_to_clear:
