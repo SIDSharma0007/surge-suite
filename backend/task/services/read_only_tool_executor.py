@@ -5,6 +5,12 @@ from task.services.mcp.registry import MCPRegistry, get_tool_access_level
 from task.services.capability_registry import (
     CapabilityRegistry, ACCESS_READ, ACCESS_WRITE, ACCESS_DESTRUCTIVE, ACCESS_REQUIRES_APPROVAL
 )
+from workspace.rbac import (
+    ROLE_NONE,
+    PERM_ODIN_READ,
+    get_user_workspace_role,
+    has_workspace_permission,
+)
 
 NATIVE_READ_TOOLS = {
     "workspace_data.list_grievances": {
@@ -93,13 +99,37 @@ class ReadOnlyToolExecutor:
     def __init__(self, user, workspace, mcp_registry=None):
         self.user = user
         self.workspace = workspace
-        self.mcp_registry = mcp_registry or MCPRegistry(user=user, workspace=workspace)
+        self.mcp_registry = mcp_registry or MCPRegistry(user=user, workspace=workspace, require_context=True)
+
+    def _validate_membership(self) -> tuple[bool, str]:
+        if not self.user or not getattr(self.user, "is_authenticated", False) or not self.workspace:
+            return False, "Permission Denied: Authenticated user and active workspace are required."
+        if getattr(self.workspace, "is_archived", False):
+            return False, "Permission Denied: Cannot execute tools in an archived workspace."
+        role = get_user_workspace_role(self.user, self.workspace)
+        if role == ROLE_NONE or not has_workspace_permission(self.user, self.workspace, PERM_ODIN_READ):
+            return False, "Permission Denied: You do not have active membership in this workspace."
+        return True, role
+
+    def _validate_workspace_scope(self, arguments: dict) -> tuple[bool, str]:
+        if not isinstance(arguments, dict) or not self.workspace:
+            return True, ""
+        active_ws_id = str(self.workspace.id)
+        for key in ("workspace_id", "workspace"):
+            if key in arguments and arguments[key] is not None and str(arguments[key]).strip():
+                if str(arguments[key]).strip() != active_ws_id:
+                    return False, "Permission Denied: Cross-workspace data access is prohibited."
+        return True, ""
 
     def get_read_only_tools(self) -> list[dict]:
         """
         Discovers all available capabilities that satisfy access == READ
-        and user has permission.
+        and user has active workspace permission.
         """
+        is_valid, _ = self._validate_membership()
+        if not is_valid:
+            return []
+
         tools = []
         # 1. Native WorkspaceReadService tools
         for tool_def in NATIVE_READ_TOOLS.values():
@@ -112,7 +142,7 @@ class ReadOnlyToolExecutor:
             })
 
         # 2. Builtin CapabilityRegistry read tools (e.g. requests.list_my_requests)
-        cap_reg = CapabilityRegistry(user=self.user, workspace=self.workspace)
+        cap_reg = CapabilityRegistry(user=self.user, workspace=self.workspace, require_context=True)
         for cap in cap_reg.discover_capabilities():
             if cap.get("access") == ACCESS_READ and cap["name"] != "builtin.database.query":
                 tools.append({
@@ -134,9 +164,17 @@ class ReadOnlyToolExecutor:
 
     def execute(self, tool_name: str, arguments: dict) -> dict:
         """
-        Validates that tool_name is classified as READ and executes it.
-        If tool modifies state or requires approval, rejects immediately.
+        Validates workspace membership, cross-workspace isolation, and READ access level
+        before executing any tool. Rejects any mutation, destructive action, or approval-tier tool.
         """
+        is_valid, err_or_role = self._validate_membership()
+        if not is_valid:
+            return {"error": err_or_role}
+
+        scope_ok, scope_err = self._validate_workspace_scope(arguments or {})
+        if not scope_ok:
+            return {"error": scope_err}
+
         # Block raw shell or prohibited tools
         if tool_name in ["bash.execute", "builtin.database.query"]:
             return {
@@ -153,7 +191,7 @@ class ReadOnlyToolExecutor:
                 return {
                     "error": "This action changes workspace state and cannot be performed through DM."
                 }
-            cap_reg = CapabilityRegistry(user=self.user, workspace=self.workspace)
+            cap_reg = CapabilityRegistry(user=self.user, workspace=self.workspace, require_context=True)
             if tool_name in cap_reg.capabilities:
                 cap_info = cap_reg.capabilities[tool_name]
                 if cap_info.get("access") != ACCESS_READ:

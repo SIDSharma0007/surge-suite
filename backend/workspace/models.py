@@ -20,6 +20,7 @@ class Workspace(models.Model):
     institutional_knowledge_enabled = models.BooleanField(default=True)
     policy_engine_enabled = models.BooleanField(default=True)
     workflow_execution_enabled = models.BooleanField(default=True)
+    allow_admin_member_management = models.BooleanField(default=True)
 
     class Meta:
         ordering = ['-created_at']
@@ -38,16 +39,68 @@ class WorkspaceMembership(models.Model):
         (ROLE_VIEWER, 'Viewer'),
     ]
 
+    STATUS_ACTIVE = 'ACTIVE'
+    STATUS_SUSPENDED = 'SUSPENDED'
+    STATUS_INVITED = 'INVITED'
+
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, 'Active'),
+        (STATUS_SUSPENDED, 'Suspended'),
+        (STATUS_INVITED, 'Invited'),
+    ]
+
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name='memberships')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='workspace_memberships')
     role = models.CharField(max_length=50, default=ROLE_MEMBER, choices=ROLE_CHOICES)
+    status = models.CharField(max_length=20, default=STATUS_ACTIVE, choices=STATUS_CHOICES)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = ('workspace', 'user')
+        indexes = [
+            models.Index(fields=['workspace', 'user']),
+            models.Index(fields=['workspace', 'role', 'status']),
+        ]
 
     def __str__(self):
         return f"{self.user.username} in {self.workspace.name} ({self.role})"
+
+
+class WorkspaceAuditLog(models.Model):
+    """
+    Immutable audit log for workspace membership, role, and ownership governance events.
+    """
+    ACTION_MEMBER_ADDED = 'MEMBER_ADDED'
+    ACTION_MEMBER_ROLE_CHANGED = 'MEMBER_ROLE_CHANGED'
+    ACTION_MEMBER_REMOVED = 'MEMBER_REMOVED'
+    ACTION_OWNERSHIP_TRANSFERRED = 'OWNERSHIP_TRANSFERRED'
+    ACTION_SETTINGS_UPDATED = 'SETTINGS_UPDATED'
+
+    ACTION_CHOICES = [
+        (ACTION_MEMBER_ADDED, 'Member Added'),
+        (ACTION_MEMBER_ROLE_CHANGED, 'Member Role Changed'),
+        (ACTION_MEMBER_REMOVED, 'Member Removed'),
+        (ACTION_OWNERSHIP_TRANSFERRED, 'Ownership Transferred'),
+        (ACTION_SETTINGS_UPDATED, 'Settings Updated'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name='audit_logs')
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='workspace_audit_actions')
+    target_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='workspace_audit_targets')
+    action = models.CharField(max_length=50, choices=ACTION_CHOICES)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['workspace', '-created_at']),
+            models.Index(fields=['workspace', 'action']),
+        ]
+
+    def __str__(self):
+        return f"[{self.action}] {self.workspace.name} at {self.created_at.isoformat()}"
 
 class WorkspaceSkill(models.Model):
     """

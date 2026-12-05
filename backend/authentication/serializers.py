@@ -22,6 +22,8 @@ class VerifyRequestSerializer(serializers.Serializer):
 
 class UserSerializer(serializers.Serializer):
     id = serializers.CharField(source='user_id')
+    user_id = serializers.CharField()
+    surge_uid = serializers.CharField()
     name = serializers.CharField()
 
 class AuthSuccessResponseSerializer(serializers.Serializer):
@@ -34,6 +36,7 @@ class AuthFailureResponseSerializer(serializers.Serializer):
 
 class RegisterResponseSerializer(serializers.Serializer):
     user_id = serializers.CharField()
+    surge_uid = serializers.CharField(required=False)
     name = serializers.CharField()
     created_at = serializers.CharField()
     device_id = serializers.CharField()

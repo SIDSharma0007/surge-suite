@@ -1,18 +1,10 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Shield, User, Eye, ChevronDown, Check, Sparkles } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, isDemoAccountUser } from '../context/AuthContext';
+import { isDemoAccountsEnabled } from '../utils/rbac';
 import api from '../services/api';
 
-const PROFILES = [
-  {
-    role: 'owner',
-    label: 'Workspace Owner',
-    username: 'Saurav',
-    badge: 'OWNER',
-    description: 'Full workspace ownership, settings & escalation control',
-    icon: Sparkles,
-    color: '#8b5cf6',
-  },
+const DEMO_ROLE_PROFILES = [
   {
     role: 'admin',
     label: 'Admin User',
@@ -43,21 +35,55 @@ const PROFILES = [
 ];
 
 export default function RoleSwitcher({ currentRole = 'OWNER', onProfileSwitched }) {
+  if (!isDemoAccountsEnabled()) {
+    return null;
+  }
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const { currentUser, login } = useAuth();
+  const { currentUser, primaryUser, login } = useAuth();
+
+  const currentUserId = currentUser?.user_id || currentUser?.username || '';
+  const ownerIdentity =
+    currentUser && !isDemoAccountUser(currentUser) ? currentUser : primaryUser;
+  const ownerUsername = ownerIdentity?.user_id || ownerIdentity?.username || '';
+  const ownerDisplayName = ownerIdentity?.name || ownerUsername || 'Workspace Owner';
+
+  const profiles = [
+    {
+      role: 'owner',
+      label: ownerDisplayName,
+      username: ownerUsername,
+      badge: 'OWNER',
+      description: 'Full workspace ownership, settings & escalation control',
+      icon: Sparkles,
+      color: '#8b5cf6',
+    },
+    ...DEMO_ROLE_PROFILES,
+  ];
 
   const activeProfile =
-    PROFILES.find((p) => (p.username.toLowerCase() === (currentUser?.user_id || '').toLowerCase()) || (p.badge === currentRole)) ||
-    PROFILES[0];
+    profiles.find(
+      (p) =>
+        (p.username && p.username.toLowerCase() === currentUserId.toLowerCase()) ||
+        (p.role === 'owner' && currentUser && !isDemoAccountUser(currentUser)) ||
+        p.badge === currentRole
+    ) || profiles[0];
 
   const handleSwitch = async (profile) => {
     if (switching) return;
     setSwitching(true);
     try {
-      const res = await api.post('/auth/dev-login/', { role: profile.role });
+      const payload = { role: profile.role };
+      if (profile.username) {
+        payload.username = profile.username;
+      }
+      const res = await api.post('/auth/dev-login/', payload);
       if (res.data && res.data.user) {
-        login(res.data.user);
+        login(res.data.user, {
+          primaryOwner:
+            res.data.primary_owner ||
+            (profile.role === 'owner' ? res.data.user : primaryUser),
+        });
         setOpen(false);
         if (onProfileSwitched) {
           await onProfileSwitched(profile.role, res.data.user);
@@ -103,7 +129,7 @@ export default function RoleSwitcher({ currentRole = 'OWNER', onProfileSwitched 
             </div>
 
             <div style={styles.list}>
-              {PROFILES.map((profile) => {
+              {profiles.map((profile) => {
                 const isSelected = activeProfile.role === profile.role;
                 const PIcon = profile.icon;
                 return (

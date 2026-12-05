@@ -12,6 +12,7 @@ export default function Register() {
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
+  const [registeredUid, setRegisteredUid] = useState('');
   const [authState, setAuthState] = useState('INITIALIZING');
   const [errorMessage, setErrorMessage] = useState(null);
   
@@ -66,12 +67,13 @@ export default function Register() {
     const result = await registerFace(name.trim(), base64Image);
     
     if (result.data && result.data.user_id) {
+      setRegisteredUid(result.data.surge_uid || '');
       setAuthState('SUCCESS');
       
-      // Show success animation briefly, then route to login screen
+      // Show success animation & assigned Surge UID briefly, then route to login screen
       setTimeout(() => {
         navigate('/login');
-      }, 1500);
+      }, 2200);
     } else {
       setAuthState('READY');
       setErrorMessage(result.error || "Registration failed. Please check face alignment.");
@@ -110,6 +112,13 @@ export default function Register() {
 
         <div style={styles.cardWrapper}>
           <FaceAuthentication state={authState} />
+
+          {authState === 'SUCCESS' && registeredUid && (
+            <div style={{ textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Assigned Surge ID:{' '}
+              <code style={{ fontWeight: '700', color: 'var(--text-primary)' }}>{registeredUid}</code>
+            </div>
+          )}
 
           {authState === 'READY' && (
             <form onSubmit={handleRegister} style={styles.formContainer}>

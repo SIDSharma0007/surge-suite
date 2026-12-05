@@ -626,13 +626,14 @@ class ExecutionService:
             metadata=sanitize_data({'message': 'Discovering dynamic MCP tools...'}, resolved_key)
         )
 
-        required_mcp_servers = self._determine_required_mcp_servers(actual_prompt, user=task.creator, is_real=is_real)
+        acting_user = user or task.creator
+        required_mcp_servers = self._determine_required_mcp_servers(actual_prompt, user=acting_user, is_real=is_real)
 
-        mcp_registry = MCPRegistry(user=task.creator, workspace=task.workspace)
+        mcp_registry = MCPRegistry(user=acting_user, workspace=task.workspace, require_context=True)
         mcp_tools = []
         if required_mcp_servers:
             try:
-                mcp_registry.initialize_servers(server_names=required_mcp_servers, user=task.creator)
+                mcp_registry.initialize_servers(server_names=required_mcp_servers, user=acting_user)
                 mcp_tools = mcp_registry.discover_tools()
             except Exception as e:
                 ExecutionEvent.objects.create(
@@ -661,7 +662,7 @@ class ExecutionService:
             metadata=sanitize_data({'tools_discovered': [t['name'] for t in mcp_tools]}, resolved_key)
         )
 
-        builtin_registry = CapabilityRegistry(user=task.creator, workspace=task.workspace)
+        builtin_registry = CapabilityRegistry(user=acting_user, workspace=task.workspace, require_context=True)
         builtin_capabilities = builtin_registry.discover_capabilities()
 
         # Map of all registered tools and their schemas for validation
@@ -1546,18 +1547,19 @@ class ExecutionService:
         from .mcp.registry import MCPRegistry
         from .capability_registry import CapabilityRegistry
 
-        required_mcp_servers = self._determine_required_mcp_servers(task.problem_statement, user=task.creator, is_real=is_real)
+        acting_user = task.creator
+        required_mcp_servers = self._determine_required_mcp_servers(task.problem_statement, user=acting_user, is_real=is_real)
 
-        mcp_registry = MCPRegistry(user=task.creator, workspace=task.workspace)
+        mcp_registry = MCPRegistry(user=acting_user, workspace=task.workspace, require_context=True)
         mcp_tools = []
         if required_mcp_servers:
             try:
-                mcp_registry.initialize_servers(server_names=required_mcp_servers, user=task.creator)
+                mcp_registry.initialize_servers(server_names=required_mcp_servers, user=acting_user)
                 mcp_tools = mcp_registry.discover_tools()
             except Exception:
                 mcp_tools = []
 
-        builtin_registry = CapabilityRegistry(user=task.creator, workspace=task.workspace)
+        builtin_registry = CapabilityRegistry(user=acting_user, workspace=task.workspace, require_context=True)
         builtin_capabilities = builtin_registry.discover_capabilities()
 
         all_registered_tools = {}

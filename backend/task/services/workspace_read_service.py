@@ -16,23 +16,21 @@ class WorkspaceReadService:
     @classmethod
     def _check_workspace_access(cls, user, workspace) -> str:
         """
-        Validates user membership in the workspace and returns the user's role.
-        Raises PermissionDenied if user does not belong to the workspace.
+        Validates active user membership in the workspace via centralized RBAC
+        and returns the user's role. Raises PermissionDenied if unauthorized.
         """
+        from workspace.rbac import ROLE_NONE, get_user_workspace_role
+
         if not user or not workspace:
             raise PermissionDenied("Authentication and active workspace are required.")
         
         if workspace.is_archived:
             raise PermissionDenied("Cannot access records in an archived workspace.")
 
-        if workspace.owner == user:
-            return "OWNER"
-
-        membership = workspace.memberships.filter(user=user).first()
-        if membership:
-            return membership.role
-
-        raise PermissionDenied("User is not a member of this workspace.")
+        role = get_user_workspace_role(user, workspace)
+        if role == ROLE_NONE:
+            raise PermissionDenied("User is not a member of this workspace.")
+        return role
 
     @classmethod
     def list_grievances(cls, user, workspace) -> dict:
