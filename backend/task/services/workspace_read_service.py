@@ -343,6 +343,60 @@ class WorkspaceReadService:
                 }
 
         if match is None:
+            # Fall back to legacy GrievanceEscalation records (by exact UUID or UUID suffix)
+            g_qs = GrievanceEscalation.objects.filter(workspace=workspace).order_by('-created_at')
+            if role not in ["ADMIN", "OWNER"]:
+                g_qs = g_qs.filter(user=user)
+
+            g_match = None
+            try:
+                parsed_uuid = uuid_lib.UUID(lookup)
+                g_match = g_qs.filter(id=parsed_uuid).first()
+            except (ValueError, TypeError):
+                pass
+
+            if g_match is None:
+                lookup_lower = lookup.lower()
+                g_suffix_matches = [g for g in g_qs[:200] if str(g.id).lower().endswith(lookup_lower)]
+                if len(g_suffix_matches) == 1:
+                    g_match = g_suffix_matches[0]
+                elif len(g_suffix_matches) > 1:
+                    return {
+                        "multiple_matches": True,
+                        "matches": [
+                            {
+                                "id": str(g.id),
+                                "display_id": None,
+                                "title": g.subject,
+                                "request_type": "GRIEVANCE",
+                                "decision_status": g.status,
+                                "source": "grievance_escalation",
+                            }
+                            for g in g_suffix_matches[:10]
+                        ]
+                    }
+
+            if g_match is not None:
+                return {
+                    "id": str(g_match.id),
+                    "display_id": None,
+                    "request_type": "GRIEVANCE",
+                    "title": g_match.subject,
+                    "subject": g_match.subject,
+                    "description": g_match.description,
+                    "department": g_match.department,
+                    "payload": {"department": g_match.department} if g_match.department else {},
+                    "decision_status": g_match.status,
+                    "execution_status": None,
+                    "decision_reason": "",
+                    "escalation_reason": "",
+                    "requester": g_match.user.username if g_match.user else None,
+                    "reviewer": None,
+                    "source": "grievance_escalation",
+                    "created_at": g_match.created_at.isoformat(),
+                    "updated_at": g_match.updated_at.isoformat(),
+                }
+
             return {"error": f"Request '{lookup}' not found in the active workspace."}
 
         return {
@@ -358,6 +412,7 @@ class WorkspaceReadService:
             "escalation_reason": match.escalation_reason,
             "requester": match.requester.username if match.requester else None,
             "reviewer": match.reviewer.username if match.reviewer else None,
+            "source": "workspace_request",
             "created_at": match.created_at.isoformat(),
             "updated_at": match.updated_at.isoformat(),
         }

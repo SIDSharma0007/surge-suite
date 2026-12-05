@@ -968,6 +968,38 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 "artifact": None
             }, status=status.HTTP_200_OK)
 
+        def _is_transient_provider_error(err_text: str) -> bool:
+            if not err_text or not err_text.startswith("Error:"):
+                return False
+            err_lower = err_text.lower()
+            transient_markers = (
+                "status code 429",
+                "status code 502",
+                "status code 503",
+                "status code 504",
+                "read timed out",
+                "connecttimeout",
+                "connectionerror",
+                "failed to connect to model provider",
+            )
+            return any(marker in err_lower for marker in transient_markers)
+
+        def _classify_provider_error(err_text: str) -> str:
+            if not err_text:
+                return "The AI provider returned an empty response."
+            err_lower = err_text.lower()
+            if "status code 429" in err_lower:
+                return "The AI provider rate limit was reached. Please wait a moment or switch models in Settings."
+            if "status code 401" in err_lower or "status code 403" in err_lower:
+                return "AI provider authentication failed. Please verify the configured API key in Settings."
+            if "status code 404" in err_lower:
+                return "The selected AI model was not found on the provider. Please choose an available model in Settings."
+            if "no gemini model selected" in err_lower or "no model selected" in err_lower:
+                return "No AI model is selected for this workspace. Please choose a model in Settings."
+            if any(m in err_lower for m in ("read timed out", "connecttimeout", "connectionerror", "failed to connect to model provider")):
+                return "Connection to the AI provider timed out. Please try again."
+            return "The AI provider returned an unexpected error. Please verify your provider configuration."
+
         def _call_provider_with_retry(prompt_text: str):
             out, m = model_provider.generate(
                 prompt_text,
@@ -975,17 +1007,15 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 api_key=resolved_key,
                 model=model_name
             )
-            if is_real and out and out.startswith("Error:"):
-                err_lower = out.lower()
-                if "429" in err_lower or "rate" in err_lower or "timed out" in err_lower or "timeout" in err_lower:
-                    import time
-                    time.sleep(1.5)
-                    out, m = model_provider.generate(
-                        prompt_text,
-                        system_instruction=system_instruction,
-                        api_key=resolved_key,
-                        model=model_name
-                    )
+            if is_real and _is_transient_provider_error(out):
+                import time
+                time.sleep(1.5)
+                out, m = model_provider.generate(
+                    prompt_text,
+                    system_instruction=system_instruction,
+                    api_key=resolved_key,
+                    model=model_name
+                )
             return out, m
 
         def _extract_tool_call(text: str):
@@ -1032,13 +1062,10 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
 
                 if not output or output.startswith("Error:"):
                     mcp_registry.shutdown()
-                    safe_detail = output or "Empty response from AI provider."
-                    if resolved_key and resolved_key in safe_detail:
-                        safe_detail = safe_detail.replace(resolved_key, "[REDACTED]")
                     return Response(
                         {
                             "error": "Unable to reach the selected AI provider. Check your provider configuration.",
-                            "detail": safe_detail
+                            "detail": _classify_provider_error(output)
                         },
                         status=status.HTTP_400_BAD_REQUEST
                     )

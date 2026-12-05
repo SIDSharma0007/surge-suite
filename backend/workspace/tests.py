@@ -848,6 +848,48 @@ class WorkspaceDMAgentTestCase(TestCase):
         self.assertEqual(r_res["title"], "Hostel Wi-Fi outage")
         self.assertEqual(r_res["payload"], {"department": "IT"})
 
+    def test_dm_get_request_falls_back_to_grievance_escalation(self):
+        from task.models import GrievanceEscalation
+        from task.services.read_only_tool_executor import ReadOnlyToolExecutor
+
+        grievance = GrievanceEscalation.objects.create(
+            workspace=self.workspace_a,
+            user=self.user_a,
+            subject="Lab AC broken",
+            description="Cooling unit in Lab 2 is leaking.",
+            department="Facilities",
+            status="OPEN",
+        )
+        suffix = str(grievance.id)[-6:]
+        executor = ReadOnlyToolExecutor(user=self.user_a, workspace=self.workspace_a)
+        res = executor.execute("workspace_data.get_request", {"request_id": suffix})
+        self.assertEqual(res["source"], "grievance_escalation")
+        self.assertEqual(res["subject"], "Lab AC broken")
+        self.assertIn("Cooling unit in Lab 2", res["description"])
+
+    def test_permanent_400_with_rate_text_does_not_retry_and_sanitizes_error(self):
+        self.client.force_login(self.user_a)
+        with patch('requests.post') as mock_post, patch('time.sleep'):
+            bad_resp = MagicMock()
+            bad_resp.status_code = 400
+            bad_resp.text = "Invalid rate parameter in upstream internal-host.local"
+            mock_post.return_value = bad_resp
+
+            url = reverse('workspace-dm', kwargs={'pk': self.workspace_a.id})
+            response = self.client.post(
+                url,
+                json.dumps({"message": "Hello"}),
+                content_type="application/json"
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(mock_post.call_count, 1)
+            data = json.loads(response.content)
+            self.assertNotIn("internal-host.local", json.dumps(data))
+            self.assertEqual(
+                data["detail"],
+                "The AI provider returned an unexpected error. Please verify your provider configuration."
+            )
+
     def test_workspace_system_prompt_default_and_update(self):
         self.assertEqual(self.workspace_a.system_prompt, "")
         self.workspace_a.system_prompt = "You are a specialized code reviewer."

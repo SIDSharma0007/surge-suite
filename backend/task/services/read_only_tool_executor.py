@@ -90,7 +90,7 @@ NATIVE_READ_TOOLS = {
     },
     "workspace_data.get_request": {
         "name": "workspace_data.get_request",
-        "description": "Get full details (description, payload, decision status, reason) for a specific institutional request or grievance by UUID, exact display_id, or display_id suffix (e.g. '9').",
+        "description": "Get full details (description, payload, decision status, reason) for a specific institutional request or grievance (including both WorkspaceRequest and GrievanceEscalation records) by UUID, exact display_id, or ID suffix (e.g. '9').",
         "input_schema": {
             "type": "object",
             "properties": {

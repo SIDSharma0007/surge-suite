@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|favicon|surge-).*)",
       "destination": "/index.html"
     }
   ]
